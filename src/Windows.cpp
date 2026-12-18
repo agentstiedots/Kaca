@@ -384,8 +384,14 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
             PAINTSTRUCT ps;
             auto dc=BeginPaint(window,&ps);
             if(editor){
-                { WinCanvas canvas(buffer);draw(canvas,*editor); }
-                BitBlt(dc,0,0,editor->screen.w,editor->screen.h,buffer,0,0,SRCCOPY);
+                auto r=ps.rcPaint;
+                int w=r.right-r.left,h=r.bottom-r.top;
+                {
+                    WinCanvas canvas(buffer);
+                    canvas.g.SetClip(gp::Rect(r.left,r.top,w,h));
+                    draw(canvas,*editor);
+                }
+                BitBlt(dc,r.left,r.top,w,h,buffer,r.left,r.top,SRCCOPY);
             }
             EndPaint(window,&ps); return 0;
         }
@@ -405,10 +411,9 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         case WM_MOUSEMOVE:
             if(editor){
-                auto hover=editor->hit(editor->pointer);
-                bool wasBrush=editor->brushCursor();
-                editor->motion(p);
-                if(wasBrush || editor->brushCursor() || editor->drag!=Editor::Idle || hover!=editor->hit(p)) InvalidateRect(window,nullptr,FALSE);
+                auto dirty=editor->track(p);
+                RECT r{dirty.x,dirty.y,dirty.right(),dirty.bottom()};
+                if(!dirty.empty()) InvalidateRect(window,&r,FALSE);
                 auto cursor=editor->clickable(p)?IDC_HAND:
                     editor->tool==Text && editor->crop.has(p)?IDC_IBEAM:
                     editor->tool==Move && editor->crop.has(p)?IDC_SIZEALL:IDC_CROSS;

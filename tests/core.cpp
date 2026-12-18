@@ -116,6 +116,26 @@ static void testBrushGeometry(){
     std::cout<<"240 freehand paths: exact coverage and source independence OK\n";
 }
 
+static void testBrushRepaint(){
+    Editor e(Image(960,640),1,Privacy{Scope::Original,true});
+    e.screen.opaque();
+    e.down({11,17}); e.up({921,473});
+    e.key('m'); e.down({140,143});
+    for(Point next: {Point{146,146}, {435,259}, {928,410}, {955,628}, {56,12}, {175,177}}){
+        auto previous=e.flat.pixels;
+        Rect dirty=e.track(next);
+        assert(dirty.w*dirty.h<e.screen.w*e.screen.h);
+        for(int y=0;y<e.crop.h;++y) for(int x=0;x<e.crop.w;++x)
+            if(previous[y*e.crop.w+x]!=e.flat.row(y)[x]) assert(dirty.has({x+e.crop.x,y+e.crop.y}));
+    }
+    e.up(e.pointer);
+    assert(e.prepareCopy());
+    auto live=e.flat.pixels;
+    e.refresh();
+    assert(live==e.flat.pixels && e.report.valid);
+    std::cout<<"Partial redraw covers completed tiles and clipped brush strokes OK\n";
+}
+
 static void testBrush(){
     Image original(960,640);
     original.opaque();
@@ -276,7 +296,7 @@ static void testShortcuts(){
 
 int main(){
     testShortcuts();
-    testMask();testEditor();testAnnotations();testBrush();testBrushGeometry();testPrivacy();testIndependence();
+    testMask();testEditor();testAnnotations();testBrush();testBrushGeometry();testBrushRepaint();testPrivacy();testIndependence();
     Image src(3840,2160),out;
     src.opaque();
     std::vector<Mark> marks={{Mosaic,{0,0},{3840,2160}}};

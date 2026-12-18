@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Kaca</title>
+  <defs>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#897aff"/>
+      <stop offset=".4" stop-color="#5839fa"/>
+      <stop offset="1" stop-color="#3016ae"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".38"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#100556" stop-opacity=".48"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".36" y1=".32" x2=".73" y2=".7">
+      <stop stop-color="#8779ed"/>
+      <stop offset=".66" stop-color="#e8e6ff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="mint" x2="0" y2="1">
+      <stop stop-color="#9fffe9"/>
+      <stop offset="1" stop-color="#37fdd7"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ink)" stroke="url(#edge)" stroke-width="7"
+        d="M376 68H648C761 68 826 78 884 136C942 194 956 263 956 376V648C956 761 942 830 884 888C826 946 761 956 648 956H376C263 956 198 946 140 888C82 830 68 761 68 648V376C68 263 82 194 140 136C198 78 263 68 376 68Z"/>
+  <rect fill="#fff" x="248" y="264" width="136" height="488" rx="48"/>
+  <path fill="url(#fold)" d="M445 549L544 420L775 693Q822 752 753 752H663Q620 752 595 720Z"/>
+  <path fill="#fff" d="M445 549Q410 508 445 467L595 296Q620 264 663 264H753Q822 264 775 323L520 635Z"/>
+  <rect fill="url(#mint)" x="696" y="448" width="120" height="120" rx="32"/>
+</svg>

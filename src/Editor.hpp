@@ -22,21 +22,21 @@ struct Editor {
     bool settings=false,reviewing=false,missingMask=false,saveError=false;
     bool (*savePrivacy)(Privacy)=nullptr;
     explicit Editor(Image image,double dpi,Privacy prefs={}):screen(std::move(image)),
-        scale(std::min({dpi,screen.w/528.,screen.h/330.})),privacy(prefs) {}
+        scale(std::min({dpi,screen.w/544.,screen.h/330.})),privacy(prefs) {}
     int px(double value) const { return int(std::round(value*scale)); }
     bool ready() const { return !crop.empty() && drag==Idle; }
     Rect toolbar() const {
-        int w=px(504),h=px(52),gap=px(10);
-        int x=std::clamp(crop.right()-w,gap,screen.w-w-gap);
+        int w=px(520),h=px(48),gap=px(10);
+        int x=std::clamp(crop.x+(crop.w-w)/2,gap,screen.w-w-gap);
         int y=crop.bottom()+gap;
         if(y+h+gap>screen.h) y=crop.y-h-gap;
         if(y<gap) y=screen.h-h-gap;
         return {x,y,w,h};
     }
-    static constexpr int positions[]={8,46,84,122,160,198,248,286,324,374,412,450};
+    static constexpr int positions[]={7,44,81,118,155,192,239,276,313,360,397,438};
     Rect button(Tool t) const {
         auto b=toolbar();
-        return {b.x+px(positions[t]),b.y+px(8),px(t==Copy?46:36),px(36)};
+        return {b.x+px(positions[t]),b.y+px(7),px(t==Copy?75:34),px(34)};
     }
     Tool hit(Point p) const {
         if(!ready() || hidden || reviewing || !toolbar().has(p)) return None;
@@ -53,11 +53,11 @@ struct Editor {
         if(tool!=Mosaic || !ready() || hidden || settings || reviewing) return {};
         auto b=toolbar();
         int w=px(244),h=px(44),gap=px(6);
-        int x=button(Mosaic).x-px(104);
+        int x=b.x+(b.w-w)/2;
         if(b.y>=crop.bottom() && b.bottom()+h+gap*2<=screen.h) return {x,b.bottom()+gap,w,h};
         if(b.bottom()<=crop.y && b.y>=h+2*gap) return {x,b.y-h-gap,w,h};
-        if(b.x>=w+2*gap) return {b.x-w-gap,b.y+px(4),w,h};
-        if(b.right()+w+2*gap<=screen.w) return {b.right()+gap,b.y+px(4),w,h};
+        if(b.x>=w+2*gap) return {b.x-w-gap,b.y+px(2),w,h};
+        if(b.right()+w+2*gap<=screen.w) return {b.right()+gap,b.y+px(2),w,h};
         return {x,b.y>=h+2*gap?b.y-h-gap:b.bottom()+gap,w,h};
     }
     Rect brushOption(int i) const {
@@ -70,7 +70,7 @@ struct Editor {
     }
     Rect panel() const {
         auto b=toolbar();
-        int w=px(308),h=px(238),gap=px(10);
+        int w=px(308),h=px(246),gap=px(10);
         int y=b.bottom()+gap;
         if(y+h+gap>screen.h) y=b.y-h-gap;
         if(y<gap) y=gap;
@@ -81,7 +81,7 @@ struct Editor {
     }
     Rect option(int i) const {
         auto b=panel();
-        if(i<3) return {b.x+px(16+92*i),b.y+px(48),px(92),px(36)};
+        if(i<3) return {b.x+px(16+92*i),b.y+px(51),px(92),px(36)};
         return {b.x+px(12),b.y+px(i==3?122:162),px(284),px(40)};
     }
     Rect confirmButton() const {
@@ -232,6 +232,23 @@ struct Editor {
             else { drag=Selecting; crop={}; tool=Move; }
         }
         return None;
+    }
+    // Only repaint the trail between cursor positions. Completing a mosaic tile
+    // can recolor its entire area, including up to 23 extra edge pixels.
+    Rect track(Point p){
+        bool brush=brushCursor();
+        Tool hover=hit(pointer);
+        Point last=crop.limit(pointer);
+        motion(p);
+        if(hover!=hit(pointer)) return screen.bounds();
+        if((drag==Drawing && brushing() && privacy.scope!=Scope::Row) ||
+           (drag==Idle && (brush || brushCursor()))){
+            auto r=between(last,crop.limit(pointer));
+            int pad=brushRadius()+(drag==Drawing?tile*2:px(3)+1);
+            return between(screen.bounds().limit({r.x-pad,r.y-pad}),
+                           screen.bounds().limit({r.right()+pad+1,r.bottom()+pad+1}));
+        }
+        return drag==Idle?Rect{}:screen.bounds();
     }
     void motion(Point p) {
         pointer=screen.bounds().limit(p);

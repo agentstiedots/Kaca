@@ -1,7 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
-!define VERSION "1.4.1"
+!define VERSION "1.4.2"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Kaca"
 Name "Kaca"
 OutFile "..\dist\Kaca-${VERSION}-Windows-x64-Setup.exe"

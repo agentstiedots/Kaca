@@ -241,10 +241,12 @@ static Image textBitmap(NSString *string,const Editor &editor){
 }
 - (void)mouseMoved:(NSEvent *)ev {
     auto p=[self location:ev];
-    auto old=editor->hit(editor->pointer);
-    bool wasBrush=editor->brushCursor();
-    editor->motion(p);
-    if(wasBrush || editor->brushCursor() || editor->hit(p)!=old) self.needsDisplay=YES;
+    auto dirty=editor->track(p);
+    if(!dirty.empty()){
+        double sx=self.bounds.size.width/editor->screen.w,sy=self.bounds.size.height/editor->screen.h;
+        [self setNeedsDisplayInRect:NSIntegralRect(NSMakeRect(dirty.x*sx,dirty.y*sy,dirty.w*sx,dirty.h*sy))];
+    }
+    if(editor->drag!=Editor::Idle) return;
     if(editor->tool==Text && editor->crop.has(p) && !editor->clickable(p)) [NSCursor.IBeamCursor set];
     else if(editor->clickable(p)) [NSCursor.pointingHandCursor set];
     else if(editor->corner(p)>=0) [NSCursor.crosshairCursor set];
@@ -259,7 +261,7 @@ static Image textBitmap(NSString *string,const Editor &editor){
     }
     [self applyAction:editor->down(p,ev.clickCount==2)];
 }
-- (void)mouseDragged:(NSEvent *)ev { editor->motion([self location:ev]); self.needsDisplay=YES; }
+- (void)mouseDragged:(NSEvent *)ev { [self mouseMoved:ev]; }
 - (void)mouseUp:(NSEvent *)ev { editor->up([self location:ev]); self.needsDisplay=YES; }
 - (void)rightMouseDown:(NSEvent *)ev { if(input) [self endText:NO]; else [self applyAction:Cancel]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)ev {

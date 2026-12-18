@@ -9,17 +9,17 @@ Kaca 是一款轻量的 macOS 和 Windows 原生隐私截图工具。框选屏�
 
 **不可逆像素擦除**指的是复制出去的成图。编辑时可以撤销。复制时，Kaca 用与原图内容无关的不透明颜色替换遮挡区的像素，并校验最终图像。
 
-> **从 v1.3.0 升级？** 按 `M` 现在可以自由涂抹，习惯拖矩形打码请按 `F`。新增 `W` 箭头、`T` 文字和直接按键录入全局快捷键。[查看更新日志](CHANGELOG.md)
+> **v1.4.2 更新**　换上[全新矢量图标](assets/Kaca.svg)，工具栏跟随选区居中。自由涂抹时只重绘笔头经过的区域，松手和复制前仍会校验遮挡结果。[查看更新日志](CHANGELOG.md)
 
 ## 下载与安装
 
-| 平台 | v1.4.1 | 使用方法 |
-| --- | --- | --- |
-| macOS 14+，Apple Silicon / Intel | [通用安装镜像 DMG](https://github.com/agentstiedots/Kaca/releases/download/v1.4.1/Kaca-1.4.1-macOS-universal.dmg) | 打开镜像，将 Kaca 拖到「应用程序」后启动 |
-| Windows 10 1703+ / 11，x64 | [安装程序 EXE](https://github.com/agentstiedots/Kaca/releases/download/v1.4.1/Kaca-1.4.1-Windows-x64-Setup.exe) | 按当前用户安装，从开始菜单打开，可在系统设置中卸载 |
-| Windows x64 免安装 | [便携版 EXE](https://github.com/agentstiedots/Kaca/releases/download/v1.4.1/Kaca-1.4.1-Windows-x64.exe) | 直接运行，在系统托盘找到 Kaca |
+| 平台 | v1.4.2 下载 | 大小（约） | 使用方法 |
+| --- | --- | ---: | --- |
+| macOS 14+，Apple Silicon / Intel | [通用安装镜像 DMG](https://github.com/agentstiedots/Kaca/releases/download/v1.4.2/Kaca-1.4.2-macOS-universal.dmg) | 161 KiB | 打开镜像，将 Kaca 拖到「应用程序」后启动 |
+| Windows 10 1703+ / 11，x64 | [安装程序 EXE](https://github.com/agentstiedots/Kaca/releases/download/v1.4.2/Kaca-1.4.2-Windows-x64-Setup.exe) | 193 KiB | 按当前用户安装，从开始菜单打开，可在系统设置中卸载 |
+| Windows x64 免安装 | [便携版 EXE](https://github.com/agentstiedots/Kaca/releases/download/v1.4.2/Kaca-1.4.2-Windows-x64.exe) | 248 KiB | 直接运行，在系统托盘找到 Kaca |
 
-[下载 SHA-256 校验文件](https://github.com/agentstiedots/Kaca/releases/download/v1.4.1/SHA256SUMS.txt) · [所有版本](https://github.com/agentstiedots/Kaca/releases)
+[下载 SHA-256 校验文件](https://github.com/agentstiedots/Kaca/releases/download/v1.4.2/SHA256SUMS.txt) · [所有版本](https://github.com/agentstiedots/Kaca/releases)
 
 升级时请先退出旧版，再安装或替换应用。原有快捷键和隐私设置会保留。
 
@@ -32,7 +32,7 @@ Mac 包使用本地自签名证书，未经 Apple 公证。Windows 包未做 Aut
 1. 按 **Ctrl + Shift + X**，或点击菜单栏 / 托盘图标。拖动框选，按 `A` 可选整个当前屏幕。
 2. 按 **M**，沿敏感内容拖动鼠标。按 `1`、`2`、`3` 切换笔头粗细。松手算一笔，按 `Z` 撤销上一笔。
 3. 看选区旁的校验结果。按住空格隐藏工具栏，检查是否漏掉边缘、头像或引用消息。
-4. 按 **Enter** 复制，在目标应用中按 `⌘ V` 或 `Ctrl + V` 粘贴。
+4. 按 **Enter** 或点击「复制」。如果开启了「复制前预览成图」，先点「预览」，检查后按回车确认。在目标应用中按 `⌘ V` 或 `Ctrl + V` 粘贴。
 
 ![模拟聊天截图，展示箭头、文字、自由涂抹、三档笔头和遮挡校验结果](preview.png)
 
@@ -44,7 +44,7 @@ Mac 包使用本地自签名证书，未经 Apple 公证。Windows 包未做 Aut
 
 ### 自定义全局截图快捷键
 
-右键点击 Kaca 菜单栏或托盘图标，选择 **设置截图快捷键…**，直接按下新组合。注册成功后自动保存，点击「完成」关闭窗口。点击「恢复默认」可恢复 `Ctrl + Shift + X`。
+右键点击菜单栏或托盘中的紫色 K 图标，选择 **设置截图快捷键…**，直接按下新组合。注册成功后自动保存，点击「完成」关闭窗口。点击「恢复默认」可恢复 `Ctrl + Shift + X`。
 
 <img src="assets/shortcut.png" width="396" alt="macOS 快捷键录入面板，显示 Ctrl、Shift 和 X 三个键帽">
 

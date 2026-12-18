@@ -44,3 +44,16 @@ makensis scripts/windows.nsi
 修改遮挡逻辑时请增加对照样本，覆盖边缘、重叠、撤销和单像素篡改。涉及快捷键时验证冲突后原热键仍可用，重启后设置保持。提交前检查 [CI](.github/workflows/ci.yml)。
 
 发布前同步更新 Info.plist、App.rc、两端构建脚本、NSIS 版本、README 和 CHANGELOG。以通过 CI 的提交创建 `vX.Y.Z` 标签。只发布从干净源码生成的 DMG、安装版和便携版 EXE 以及 SHA-256 校验文件。发布后重新下载核对摘要。
+
+
+### 4K 涂抹基准
+
+在 Mac 的仓库根目录执行以下命令。基准使用模拟图像，不读取桌面或系统剪贴板。
+
+```sh
+mkdir -p build
+clang++ -std=c++17 -O2 -flto -Isrc tests/bench.cpp -o build/bench
+build/bench
+```
+
+每种笔迹预热一次，报告 11 次测试的中位数。总耗时包括按下鼠标、30 或 600 个轨迹点、松手和复制前校验。系统截屏、界面重绘、PNG 编码与剪贴板写入不计入总耗时。

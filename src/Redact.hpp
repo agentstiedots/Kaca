@@ -66,34 +66,43 @@ inline Rect coverage(const Mark &m,Rect bounds) {
     return {x,y,end(r.right(),bounds.w)-x,end(r.bottom(),bounds.h)-y};
 }
 
-// Visit the capsule between successive samples, including the round end caps.
-// A strip along the major axis keeps diagonal sweeps proportional to their length.
 template<class Visit>
-inline void visitStroke(int w,int h,Point a,Point b,double radius,Visit visit){
-    bool swap=std::abs(a.y-b.y)>std::abs(a.x-b.x);
-    if(swap){ std::swap(a.x,a.y); std::swap(b.x,b.y); std::swap(w,h); }
-    if(a.x>b.x) std::swap(a,b);
-    double dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
-    int pad=int(std::ceil(radius)),strip=int(std::ceil(radius*std::sqrt(2.)))+1;
-    for(int x=std::max(0,a.x-pad);x<std::min(w,b.x+pad+1);++x){
-        int mid=a.y+int(dx?dy*std::clamp((x-a.x)/dx,0.,1.):0.);
-        for(int y=std::max(0,mid-strip);y<std::min(h,mid+strip+1);++y){
-            double t=len2?std::clamp(((x-a.x)*dx+(y-a.y)*dy)/len2,0.,1.):0;
-            double u=x-a.x-dx*t,v=y-a.y-dy*t;
-            double distance2=u*u+v*v;
-            if(distance2<=radius*radius+1e-7) visit(swap?y:x,swap?x:y,distance2);
+inline void sweep(int w,int h,Point a,Point b,double radius,Visit visit){
+    // Slice the round brush sweep into horizontal spans. Each edge lies on
+    // an end circle or the common tangent between the two circles.
+    if(a.y>b.y) std::swap(a,b);
+    double dx=b.x-a.x,dy=b.y-a.y,length=std::hypot(dx,dy);
+    double shift=length?radius*dx/length:0;
+    for(int y=std::max(0,a.y-int(std::ceil(radius)));y<std::min(h,b.y+int(std::ceil(radius))+1);++y){
+        double left=w,right=-1;
+        for(auto p:{a,b}){
+            int v=y-p.y;
+            if(std::abs(v)>radius) continue;
+            double half=std::sqrt(radius*radius-v*v);
+            left=std::min(left,p.x-half);
+            right=std::max(right,p.x+half);
         }
+        if(dy){
+            if(y>=a.y+shift && y<=b.y+shift) left=a.x+((y-a.y)*dx-radius*length)/dy;
+            if(y>=a.y-shift && y<=b.y-shift) right=a.x+((y-a.y)*dx+radius*length)/dy;
+        }
+        visit(y,std::max(0,int(std::ceil(left-1e-8))),std::min(w,int(std::floor(right+1e-8))+1));
     }
 }
 
 inline void stroke(Image &img,Point a,Point b,Color color,double radius) {
-    visitStroke(img.w,img.h,a,b,radius+.5,[&](int x,int y,double d2){
-        double alpha=std::clamp(radius+.5-std::sqrt(d2),0.,1.);
-        auto &pixel=img.row(y)[x];
-        Color out=0xff000000;
-        for(int shift=0;shift<24;shift+=8)
-            out|=Color(((color>>shift)&255)*alpha+((pixel>>shift)&255)*(1-alpha)+.5)<<shift;
-        pixel=out;
+    double dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+    sweep(img.w,img.h,a,b,radius+.5,[&](int y,int start,int end){
+        for(int x=start;x<end;++x){
+            double t=len2?std::clamp(((x-a.x)*dx+(y-a.y)*dy)/len2,0.,1.):0;
+            double u=x-a.x-dx*t,v=y-a.y-dy*t;
+            double alpha=std::clamp(radius+.5-std::sqrt(u*u+v*v),0.,1.);
+            auto &pixel=img.row(y)[x];
+            Color out=0xff000000;
+            for(int shift=0;shift<24;shift+=8)
+                out|=Color(((color>>shift)&255)*alpha+((pixel>>shift)&255)*(1-alpha)+.5)<<shift;
+            pixel=out;
+        }
     });
 }
 
@@ -134,61 +143,66 @@ inline void drawText(Image &img,const Mark &m){
     }
 }
 
-// Paint the exact path with opaque ink. A tile adopts the mosaic pattern only
-// once every pixel in it is covered, including when several strokes meet.
+// One word per row of each tile. The last tile can absorb 23 extra pixels.
+static_assert(2*tile<=64);
 struct BrushMask {
     int w=0,h=0,nx=0,ny=0;
-    std::vector<uint8_t> ink;
+    std::vector<uint64_t> rows;
     std::vector<int> counts;
-
     void reset(int width,int height){
-        w=width; h=height; nx=w/tile; ny=h/tile;
-        ink.assign(size_t(w)*h,0);
+        w=width; h=height;
+        nx=std::max(1,w/tile); ny=std::max(1,h/tile);
+        rows.assign(size_t(nx)*h,0);
         counts.assign(nx*ny,0);
     }
     Rect block(int i,int j) const {
         return {i*tile,j*tile,i+1==nx?w-i*tile:tile,j+1==ny?h-j*tile:tile};
     }
-    void cover(int x,int y,Image *out){
-        auto &hit=ink[size_t(y)*w+x];
-        if(hit) return;
-        hit=1;
-        if(nx && ny){
-            int i=cell(x,w),j=cell(y,h);
-            auto &count=counts[j*nx+i];
-            if(count<0) return; // Already protected by a rectangular mosaic.
+    void span(int y,int x,int end,Image *out){
+        int j=std::min(y/tile,ny-1);
+        while(x<end){
+            int i=std::min(x/tile,nx-1);
             auto r=block(i,j);
-            if(++count==r.w*r.h && out){
-                for(int row=r.y;row<r.bottom();++row)
-                    std::fill_n(out->row(row)+r.x,r.w,pattern(i,j));
-                return;
-            }
+            int start=x;
+            x=std::min(end,r.right());
+            auto &count=counts[j*nx+i];
+            if(count<0 || count==r.w*r.h) continue;
+            auto &row=rows[size_t(y)*nx+i];
+            uint64_t bits=(1ULL<<(x-r.x))-(1ULL<<(start-r.x));
+            if(!(bits & ~row)) continue;
+            count+=__builtin_popcountll(bits & ~row);
+            row|=bits;
+            if(!out) continue;
+            if(count==r.w*r.h && !small(out->bounds())){
+                for(int k=r.y;k<r.bottom();++k) std::fill_n(out->row(k)+r.x,r.w,pattern(i,j));
+            } else std::fill(out->row(y)+start,out->row(y)+x,solidInk);
         }
-        if(out) out->row(y)[x]=solidInk;
     }
     void segment(Point a,Point b,int radius,Image *out){
-        visitStroke(w,h,a,b,radius,[&](int x,int y,double){ cover(x,y,out); });
+        sweep(w,h,a,b,radius,[&](int y,int x,int end){ span(y,x,end,out); });
     }
     void replay(const std::vector<Mark> &marks,Image *out){
-        if(nx && ny) for(const auto &m:marks) if(m.tool==Mosaic && !m.radius){
+        if(w>=tile && h>=tile) for(const auto &m:marks) if(m.tool==Mosaic && !m.radius){
             auto r=coverage(m,{0,0,w,h});
             for(int y=r.y;y<r.bottom();y+=tile) for(int x=r.x;x<r.right();x+=tile)
                 counts[cell(y,h)*nx+cell(x,w)]=-1;
         }
         for(const auto &m:marks) if(m.radius){
-            auto previous=m.path.front();
-            for(auto point:m.path){
-                segment(previous,point,m.radius,out);
-                previous=point;
-            }
+            if(m.path.size()==1) segment(m.path.front(),m.path.front(),m.radius,out);
+            for(size_t n=1;n<m.path.size();++n) segment(m.path[n-1],m.path[n],m.radius,out);
         }
     }
 };
 
 inline void render(const Image &screen,Rect crop,const std::vector<Mark> &marks,double scale,Image &out,BrushMask *live=nullptr) {
-    if(out.w!=crop.w || out.h!=crop.h) out=Image(crop.w,crop.h);
-    for(int y=0;y<out.h;++y)
-        std::copy_n(screen.row(y+crop.y)+crop.x,out.w,out.row(y));
+    out.w=crop.w; out.h=crop.h;
+    if(crop.w==screen.w){
+        auto first=screen.row(crop.y);
+        out.pixels.assign(first,first+size_t(crop.w)*crop.h);
+    } else {
+        out.pixels.resize(size_t(crop.w)*crop.h);
+        for(int y=0;y<out.h;++y) std::copy_n(screen.row(y+crop.y)+crop.x,out.w,out.row(y));
+    }
     for(const auto &m:marks){
         auto line=[&](Point a,Point b){ stroke(out,a,b,m.color,1.5*scale); };
         if(m.tool==Line) line(m.a,m.b);
@@ -258,14 +272,23 @@ inline Report verify(const Image &out,const std::vector<Mark> &marks) {
         BrushMask brush;
         brush.reset(out.w,out.h);
         brush.replay(marks,nullptr);
-        for(int j=0;j<ny;++j) for(int i=0;i<nx;++i){
+        for(int j=0;j<brush.ny;++j) for(int i=0;i<brush.nx;++i){
+            int index=j*brush.nx+i;
+            if(brush.counts[index]<=0) continue;
             auto r=brush.block(i,j);
-            if(brush.counts[j*nx+i]==r.w*r.h){ covered[j*nx+i]=1; ++report.tiles; }
-        }
-        for(int y=0;y<out.h;++y) for(int x=0;x<out.w;++x) if(brush.ink[size_t(y)*out.w+x]){
-            Color expected=solidInk;
-            if(nx && ny && covered[cell(y,out.h)*nx+cell(x,out.w)]) expected=pattern(cell(x,out.w),cell(y,out.h));
-            if(out.row(y)[x]!=expected) return {false};
+            bool full=nx && ny && brush.counts[index]==r.w*r.h;
+            if(full){ covered[index]=1; ++report.tiles; }
+            Color expected=full?pattern(i,j):solidInk;
+            for(int y=r.y;y<r.bottom();++y){
+                auto p=out.row(y)+r.x;
+                auto bits=brush.rows[size_t(y)*brush.nx+i];
+                while(bits){
+                    int start=__builtin_ctzll(bits);
+                    int end=start+__builtin_ctzll(~(bits>>start));
+                    if(!std::all_of(p+start,p+end,[&](Color v){return v==expected;})) return {false};
+                    bits &= ~((1ULL<<end)-1);
+                }
+            }
         }
     }
     if(report.solids) for(const auto &m:marks) if(m.tool==Solid || (m.tool==Mosaic && !m.radius && (!nx||!ny))){

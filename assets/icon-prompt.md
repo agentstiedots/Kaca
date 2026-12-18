@@ -1,5 +1,16 @@
-# Kaca图标
+# Kaca 图标
 
-使用内置 imagegen 工具生成，保留透明背景。原始提示词如下。
+[Kaca.svg](Kaca.svg) 是唯一设计源文件，使用 1024 × 1024 的画布。白色折带和竖线组成 K，薄荷绿方块代表被替换的一个像素。图形由路径、圆角矩形和渐变组成，不依赖字体或外部图片。
 
-Use case: logo-brand. Design one beautiful premium 2026 macOS app icon for a playful privacy screenshot tool. Single centered rounded-square squircle tile, exactly front view in a 1024 x 1024 transparent canvas. Leave a slim 7% transparent margin around the full tile on every side. Rich deep midnight indigo enamel base with a subtle periwinkle glow at the top left, continuous smooth corners. Hero mark: one big tactile candy-colored 3D two-tone eraser tilted diagonally from lower left to upper right at 42 degrees with crisp rounded bevels, creamy white rubber lower-left tip, glowing juicy persimmon-coral upper-right body. A tiny trail of three bold chunky mint mosaic squares dissolves off the lower left of the eraser. Frame around this with four thick short ivory camera viewfinder corner brackets with rounded ends, well separated from the eraser. Visually balanced, strong bold iconic silhouette even at 32px. Restrained soft studio specular highlights, satisfying material depth, careful integrated shadows inside the tile only. Minimal, beautifully art-directed designer render. No text or letters, no faces or eyes, no additional decorative elements, no borders, no outer cast shadow, no scene, no mockup, no other icons. Genuine transparent alpha outside tile.
+修改 SVG 后，在 macOS 的仓库根目录运行以下命令。仅重绘图标需要 Node.js 和 resvg，应用本身和常规打包流程直接使用生成好的资源。
+
+```sh
+npm install --prefix build/icon-tools --ignore-scripts --no-audit --no-fund @resvg/resvg-js@2.6.2
+bash scripts/icons.sh
+```
+
+- `Kaca.icns` 包含 16、32、64、128、256 和 512 像素图层，供 macOS 使用。
+- `Kaca.ico` 包含 16、32、64、128 和 256 像素图层，供 Windows 应用、安装器和卸载器使用。
+- `Kaca.png` 是 README 使用的 256 像素预览图。
+
+每个尺寸都由 SVG 单独渲染。提交前请在实际大小下检查 16 和 32 像素的轮廓及像素点，并将三份产物与 SVG 一起提交。
