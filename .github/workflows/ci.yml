@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -23,7 +23,7 @@ jobs:
           KACA_SIGN_IDENTITY: '-'
         run: |
           bash scripts/mac.sh
-          lipo -verify_arch x86_64 arm64 dist/Kaca.app/Contents/MacOS/Kaca
+          lipo dist/Kaca.app/Contents/MacOS/Kaca -verify_arch x86_64 arm64
           bash scripts/dmg.sh
   windows:
     runs-on: windows-2025
