@@ -430,7 +430,7 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
             if(editor && !(lp&(1<<30))){
                 if(wp>'Z') return 0;
                 if(wp==VK_SPACE) editor->hidden=true;
-                apply(window,editor->key(wp>='A' && wp<='Z'?int(wp)+32:int(wp)));
+                apply(window,editor->key(wp>='A' && wp<='Z'?int(wp)+32:int(wp),GetKeyState(VK_CONTROL)<0));
             }
             return 0;
         case WM_KEYUP:

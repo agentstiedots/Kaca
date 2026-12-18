@@ -56,14 +56,16 @@ inline void brushControls(Canvas &c,const Editor &e){
     if(bar.empty()) return;
     auto px=[&](double v){return e.px(v);};
     surface(c,e,bar,22);
-    c.fill({bar.x+px(5),bar.y+px(5),px(118),px(34)},px(17),0xffeaeaf1);
-    for(int i=0;i<5;++i){
+    bool pen=e.tool==Pen;
+    if(!pen) for(int x:{5,133}) c.fill({bar.x+px(x),bar.y+px(5),px(118),px(34)},px(17),0xffeaeaf1);
+    for(int i=pen?2:0;i<(pen?5:7);++i){
         auto b=e.brushOption(i);
-        bool selected=i<2?(i==0)==e.freehand:(e.freehand && i-2==e.brushSize);
-        if(i<2){
+        if(i<2 || i>=5){
+            bool selected=i<2?(i==0)==e.freehand:(i==5)==e.frosted;
             if(selected) c.fill({b.x+px(2),b.y+px(2),b.w-px(4),b.h-px(4)},px(15),white);
-            c.label(b,i?"框选":"涂抹",13*e.scale,selected?blue:0xff666a80);
+            c.label(b,i==0?"涂抹":i==1?"框选":i==5?"雾化":"像素",13*e.scale,selected?blue:0xff666a80);
         } else {
+            bool selected=pen?i-2==e.penSize:e.freehand && i-2==e.brushSize;
             Point center{b.x+b.w/2,b.y+b.h/2};
             int radius=px(4+(i-2)*3);
             if(selected) c.ring(center,px(14),1.6*e.scale,blue);
@@ -136,12 +138,13 @@ inline void draw(Canvas &c,const Editor &e) {
         } else if(e.report.masked()){
             verified=true;
         } else if(e.brushing() && e.privacy.scope!=Scope::Row){
-            size+="    拖动涂抹 · 1 / 2 / 3 换粗细";
+            size+="    1 / 2 / 3 换粗细 · G 换样式";
             width=px(285);
         } else if(e.tool==Mosaic || e.tool==Solid) {
             size+=e.privacy.scope==Scope::Row?"    整行遮挡":e.privacy.scope==Scope::Padded?"    扩边 12 px":"    原范围";
-            size+=e.tool==Solid?" · 实色":small(r)?" · 小图改用实色":" · ≥ 24×24";
+            size+=e.tool==Solid?" · 实色":small(r)?" · 小图改用实色":e.frosted?" · 雾化":" · ≥ 24×24";
             width=px(285);
+        } else if(e.tool==Pen){ size+="    画笔 · 1 / 2 / 3 换粗细"; width=px(260);
         } else if(e.tool==Text){ size+="    点击选区输入文字"; width=px(240);
         } else if(e.privacy.requireMask){ size+="    需打码后复制"; width=px(217);
         } else if(inside){ size+="    按住空格隐藏工具栏"; width=px(255); }
@@ -157,8 +160,9 @@ inline void draw(Canvas &c,const Editor &e) {
     if(sy+px(29)>s.h) sy=std::max(px(5),bar.y-px(38));
     int sx=std::clamp(r.x,px(7),s.w-width-px(7));
     if(verified){
-        std::string status=e.report.tiles?std::to_string(e.report.tiles)+" 块 ≥ 24×24 · 已校验":"实色遮挡已校验";
-        int w=px(e.report.tiles?314:250);
+        bool frost=e.frosted && (e.report.brushes || e.report.tiles);
+        std::string status=frost?"雾化擦除 · 已校验":e.report.tiles?std::to_string(e.report.tiles)+" 块 ≥ 24×24 · 已校验":"实色遮挡已校验";
+        int w=px(frost?274:e.report.tiles?314:250);
         sx=std::min(sx,s.w-w-px(7));
         c.fill({sx,sy,w,px(29)},px(14),0xf5161828);
         c.label({sx,sy,px(108),px(29)},size,12*e.scale,white);
@@ -169,7 +173,7 @@ inline void draw(Canvas &c,const Editor &e) {
     } else pill({sx,sy,width,px(28)},size,text);
     if(!e.ready()) return;
     surface(c,e,bar,23);
-    for(int offset:{232,353}){
+    for(int offset:{269,390}){
         c.fill({bar.x+px(offset),bar.y+px(14),std::max(1,px(.7)),px(20)},0,0xffdbdce5);
     }
     Tool hover=e.hit(e.pointer);
@@ -201,6 +205,9 @@ inline void draw(Canvas &c,const Editor &e) {
             case Box: ln(-8,-7,8,-7);ln(-8,7,8,7);ln(-8,-7,-8,7);ln(8,-7,8,7);break;
             case Line: ln(-7,7,7,-7,2.3); square(-9,5,4,2,pen); square(5,-9,4,2,pen);break;
             case Arrow: ln(-8,8,7,-7,2.2);ln(-4,-7,7,-7,2.2);ln(7,-7,7,4,2.2);break;
+            case Pen:
+                ln(-8,8,-7,3);ln(-7,3,5,-9);ln(5,-9,9,-5);
+                ln(9,-5,-3,7);ln(-3,7,-8,8);ln(2,-6,6,-2);break;
             case Text: ln(-7,-7,7,-7);ln(0,-7,0,8);ln(-3,8,3,8);ln(-7,-7,-7,-4);ln(7,-7,7,-4);break;
             case Mosaic:
                 for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x)
@@ -220,8 +227,8 @@ inline void draw(Canvas &c,const Editor &e) {
     }
     if(e.settings){privacyPanel(c,e);return;}
     brushControls(c,e);
-    if(hover!=None && !(hover==Mosaic && e.tool==Mosaic)){
-        static const char *names[]={"移动选区  V","矩形  R","直线  L","箭头  W","文字  T","切换颜色","马赛克  M","实色遮挡  S","隐私设置  P","撤销  Z","取消  Esc","复制  Enter"};
+    if(hover!=None && !(hover==e.tool && (hover==Mosaic || hover==Pen))){
+        static const char *names[]={"移动选区  V","矩形  R","直线  L","箭头  W","画笔  B","文字  T","切换颜色","隐私擦除  M","实色遮挡  S","隐私设置  P","撤销  Z","取消  Esc","复制  Enter"};
         int w=px(112),y=bar.y-px(37);
         if(bar.bottom()+px(40)<s.h && bar.y>=r.bottom()) y=bar.bottom()+px(7);
         if(y<0) y=bar.bottom()+px(7);

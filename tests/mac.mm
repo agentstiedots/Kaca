@@ -5,8 +5,18 @@
 
 @interface TestView : CaptureView
 @property(strong) NSPasteboard *testBoard;
+- (BOOL)matchesOutput:(const Image &)image;
 @end
 @implementation TestView
+- (BOOL)matchesOutput:(const Image &)image {
+    auto marks=editor->privacy.adjusted(editor->marks,editor->crop.local());
+    Image changed=editor->screen,other;
+    for(int x=556;x<=788;++x) for(int y=302;y<=350;++y)
+        changed.row(y+editor->crop.y)[x+editor->crop.x]^=0x00ffffff;
+    render(changed,editor->crop,marks,editor->scale,other,nullptr,editor->frosted);
+    return image.pixels==editor->flat.pixels && image.pixels==other.pixels &&
+           verify(image,marks,editor->frosted).valid;
+}
 - (NSPasteboard *)outputPasteboard {return self.testBoard;}
 - (Privacy)preferences {return Privacy{Scope::Padded,true,true};}
 @end
@@ -56,7 +66,13 @@ static void driveView(const Image &scene){
     [view display];
     [view mouseDragged:mouse(NSEventTypeLeftMouseDragged,400,254)];
     [view mouseUp:mouse(NSEventTypeLeftMouseUp,352,257)];
+    [view keyDown:key(@"b",0)];
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown,215,310)];
+    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged,235,330)];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp,275,290)];
     assert([view performKeyEquivalent:key(@"c",NSEventModifierFlagCommand)]);
+    assert(!copied && [[view.testBoard stringForType:NSPasteboardTypeString] isEqualToString:@"unchanged"]);
+    [view keyDown:key(@"c",0)];
     assert(!copied && [[view.testBoard stringForType:NSPasteboardTypeString] isEqualToString:@"unchanged"]);
     [view keyDown:key(@"\r",0)];
     assert(copied);
@@ -66,11 +82,11 @@ static void driveView(const Image &scene){
     int red=0;
     for(int y=50;y<110;++y) for(int x=88;x<300;++x) red+=check.row(y)[x]==colors[0];
     assert(red>50 && check.row(202)[625]==colors[0]);
+    assert(check.row(452)[302]==colors[0] && check.row(432)[362]==colors[0]);
     assert(check.row(0)[0]==scene.row(188)[148]);
-    for(int x=556;x<=788;++x) for(int y=302;y<=350;++y){
-        auto pixel=check.row(y)[x];
-        assert(pixel==solidInk || pixel==pattern(x/tile,y/tile));
-    }
+    assert([view matchesOutput:check]);
+    for(int x=556;x<=788;++x) for(int y=302;y<=350;++y)
+        assert((check.row(y)[x]>>24)==255);
     [view.testBoard releaseGlobally];
     std::cout<<"NSWindow, 2x selection, reverse drag, Cmd+C and private clipboard OK\n";
 }
@@ -153,7 +169,7 @@ int main(){
         // encoded clipboard payload, including all non-pixel parts of the PNG.
         Image other=e.screen,redacted;
         for(int y=490;y<=539;++y) for(int x=678;x<=966;++x) other.row(y)[x]^=0x00ffffff;
-        render(other,e.crop,e.privacy.adjusted(e.marks,e.crop.local()),e.scale,redacted);
+        render(other,e.crop,e.privacy.adjusted(e.marks,e.crop.local()),e.scale,redacted,nullptr,e.frosted);
         assert([encodePNG(redacted) isEqualToData:data]);
         std::cout<<"Different contents under the mask produced byte-identical PNGs\n";
         Image changed=e.flat;
@@ -168,7 +184,7 @@ int main(){
         auto rep=[NSBitmapImageRep imageRepWithData:png];
         auto readback=readImage(rep.CGImage);
         assert(readback.pixels==e.flat.pixels);
-        assert(verify(readback,e.privacy.adjusted(e.marks,e.crop.local())).valid);
+        assert(verify(readback,e.privacy.adjusted(e.marks,e.crop.local()),e.frosted).valid);
         [pb releaseGlobally];
         std::cout<<"PNG round trip via private macOS pasteboard: exact pixels, "<<e.report.tiles<<" tiles OK\n";
     }

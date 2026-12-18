@@ -88,7 +88,7 @@ struct MacCanvas: Canvas {
     }
     bool symbol(Tool tool,snap::Rect b,double scale,Color color) override {
         static NSString *const icons[]={@"arrow.up.and.down.and.arrow.left.and.right",@"rectangle",
-            @"line.diagonal",@"arrow.up.right",@"textformat",nil,nil,@"square.fill",
+            @"line.diagonal",@"arrow.up.right",@"pencil",@"textformat",nil,nil,@"square.fill",
             @"checkmark.shield",@"arrow.uturn.backward",@"xmark",@"checkmark"};
         if(!icons[tool]) return false;
         NSImage *icon=[NSImage imageWithSystemSymbolName:icons[tool] accessibilityDescription:nil];
@@ -292,7 +292,7 @@ static Image textBitmap(NSString *string,const Editor &editor){
     if(ev.keyCode==36 || ev.keyCode==76) key=13;
     if(ev.keyCode==51) key=8;
     if(ev.keyCode==49) editor->hidden=true;
-    [self applyAction:editor->key(key)];
+    [self applyAction:editor->key(key,(ev.modifierFlags & NSEventModifierFlagCommand)!=0)];
 }
 - (void)keyUp:(NSEvent *)ev {
     if(ev.keyCode==49){editor->hidden=false; self.needsDisplay=YES;}
