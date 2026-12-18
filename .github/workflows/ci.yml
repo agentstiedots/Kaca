@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test redaction, pasteboard and simulated permissions
+        run: bash scripts/test.sh
+      - name: Build universal app and verify disk image
+        env:
+          KACA_SIGN_IDENTITY: '-'
+        run: |
+          bash scripts/mac.sh
+          lipo -verify_arch x86_64 arm64 dist/Kaca.app/Contents/MacOS/Kaca
+          bash scripts/dmg.sh
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          python -m pip install --target build/tools ziglang==0.14.1
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Test core and compile Win32 app
+        shell: bash
+        run: |
+          export ZIG=build/tools/ziglang/zig.exe
+          "$ZIG" c++ -target x86_64-windows-gnu -std=c++17 -O2 tests/core.cpp -o build/core.exe
+          ./build/core.exe
+          bash scripts/windows.sh
+      - name: Build installer and check installation, startup and removal
+        run: |
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 scripts/windows.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed' }
+          $installer = Get-Item dist/*-Setup.exe
+          $app = "$env:LOCALAPPDATA\Programs\Kaca\Kaca.exe"
+          $result = Start-Process $installer.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw 'Installation failed' }
+          if ((Get-FileHash $app).Hash -ne (Get-FileHash dist/*-Windows-x64.exe).Hash) { throw 'Binary mismatch' }
+          $process = Start-Process $app -PassThru
+          if ($process.WaitForExit(3000)) { throw 'App exited during startup' }
+          Stop-Process -Id $process.Id
+          $process.WaitForExit()
+          Start-Process "$env:LOCALAPPDATA\Programs\Kaca\Uninstall.exe" -ArgumentList '/S' -Wait
+          if (Test-Path $app) { throw 'Uninstall failed' }

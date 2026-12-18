@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 私下报告安全或隐私问题
+    url: https://github.com/agentstiedots/Kaca/security/advisories/new
+    about: 如果遮挡像素泄露或复制保护失效，请在这里报告。

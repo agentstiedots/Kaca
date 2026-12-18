@@ -1,0 +1,210 @@
+#pragma once
+#include "Privacy.hpp"
+#include <string>
+
+namespace snap {
+constexpr Color colors[]={0xffff424e,0xff2475ff,0xff00ab76,0xffffb522,0xffffffff,0xff19233a};
+struct Editor {
+    Image screen,flat;
+    double scale;
+    Rect crop,previous;
+    Point anchor{},pointer{};
+    Tool tool=Move;
+    enum Drag { Idle, Selecting, Moving, Resizing, Drawing } drag=Idle;
+    int color=0;
+    std::vector<Mark> marks;
+    Report report;
+    bool hidden=false,copyError=false;
+    Privacy privacy;
+    bool settings=false,reviewing=false,missingMask=false,saveError=false;
+    bool (*savePrivacy)(Privacy)=nullptr;
+    explicit Editor(Image image,double dpi,Privacy prefs={}):screen(std::move(image)),
+        scale(std::min({dpi,screen.w/436.,screen.h/330.})),privacy(prefs) {}
+    int px(double value) const { return int(std::round(value*scale)); }
+    bool ready() const { return !crop.empty() && drag==Idle; }
+    Rect toolbar() const {
+        int w=px(412),h=px(48),gap=px(10);
+        int x=std::clamp(crop.right()-w,gap,screen.w-w-gap);
+        int y=crop.bottom()+gap;
+        if(y+h+gap>screen.h) y=crop.y-h-gap;
+        if(y<gap) y=screen.h-h-gap;
+        return {x,y,w,h};
+    }
+    static constexpr int positions[]={7,45,83,165,203,121,241,285,323,363};
+    Rect button(Tool t) const {
+        auto b=toolbar();
+        return {b.x+px(positions[t]),b.y+px(6),px(t==Copy?43:36),px(36)};
+    }
+    Tool hit(Point p) const {
+        if(!ready() || hidden || reviewing || !toolbar().has(p)) return None;
+        for(int i=0;i<None;++i) if(button(Tool(i)).has(p)) return Tool(i);
+        return None;
+    }
+    Rect panel() const {
+        auto b=toolbar();
+        int w=px(308),h=px(238),gap=px(10);
+        int y=b.bottom()+gap;
+        if(y+h+gap>screen.h) y=b.y-h-gap;
+        if(y<gap) y=gap;
+        int x=b.right()-w;
+        if(crop.right()+w+gap*2<=screen.w) x=crop.right()+gap;
+        else if(crop.x>=w+gap*2) x=crop.x-w-gap;
+        return {x,y,w,h};
+    }
+    Rect option(int i) const {
+        auto b=panel();
+        if(i<3) return {b.x+px(16+92*i),b.y+px(48),px(92),px(36)};
+        return {b.x+px(12),b.y+px(i==3?122:162),px(284),px(40)};
+    }
+    Rect confirmButton() const {
+        auto b=toolbar();
+        return {b.right()-px(109),b.y+px(6),px(103),px(36)};
+    }
+    bool clickable(Point p) const {
+        if(!ready() || hidden) return false;
+        if(settings) return panel().has(p);
+        return toolbar().has(p);
+    }
+    void configure(int index){
+        if(index<3) privacy.scope=Scope(index);
+        if(index==3) privacy.requireMask=!privacy.requireMask;
+        if(index==4) privacy.review=!privacy.review;
+        saveError=savePrivacy && !savePrivacy(privacy);
+        refresh();
+    }
+    int corner(Point p) const {
+        if(!ready() || !marks.empty() || tool!=Move) return -1;
+        for(int i=0;i<4;++i)
+            if(std::abs(p.x-(i&1?crop.right():crop.x))<=px(7) &&
+               std::abs(p.y-(i&2?crop.bottom():crop.y))<=px(7)) return i;
+        return -1;
+    }
+    void refresh() {
+        copyError=missingMask=reviewing=false;
+        if(marks.empty()){ flat={}; report={}; return; }
+        auto adjusted=privacy.adjusted(marks,crop.local());
+        render(screen,crop,adjusted,scale,flat);
+        if(drag==Idle) report=verify(flat,adjusted);
+    }
+    bool prepareCopy() {
+        if(!ready() || settings) return false;
+        if(marks.empty() && !reviewing) render(screen,crop,marks,scale,flat);
+        report=verify(flat,privacy.adjusted(marks,crop.local()));
+        missingMask=privacy.requireMask && !report.tiles && !report.solids;
+        if(!report.valid || missingMask){ reviewing=false; hidden=false; return false; }
+        if(privacy.review && !reviewing){ reviewing=true; hidden=false; return false; }
+        reviewing=false;
+        return true;
+    }
+    Tool action(Tool t) {
+        if(t==Cancel) return Cancel;
+        if(!ready()) return None;
+        switch(t){
+            case Shield: settings=!settings; hidden=false; break;
+            case Palette: color=(color+1)%6; if(tool!=Line && tool!=Box) tool=Box; break;
+            case Undo:
+                if(!marks.empty()){ marks.pop_back(); refresh(); }
+                else { crop={}; tool=Move; refresh(); }
+                break;
+            case Copy: return Copy;
+            case None: break;
+            default: if(t!=Move || marks.empty()) tool=t; break;
+        }
+        return None;
+    }
+    Tool key(int c) {
+        if(settings){
+            if(c==27 || c=='p' || c==13) settings=false;
+            else if(c>='1' && c<='5') configure(c-'1');
+            return None;
+        }
+        if(reviewing){
+            if(c==27) reviewing=false;
+            else if(c==13 || c=='c') return Copy;
+            return None;
+        }
+        switch(c){
+            case 'p':return action(Shield);
+            case 27:return Cancel;
+            case 13:case 'c':return action(Copy);
+            case 'z':case 8:return action(Undo);
+            case 'v':return action(Move);
+            case 'r':return action(Box);
+            case 'l':return action(Line);
+            case 'm':return action(Mosaic);
+            case 's':return action(Solid);
+            case 'a':
+                if(drag==Idle && marks.empty()){crop=screen.bounds();flat={};}
+                break;
+        }
+        return None;
+    }
+    Point local(Point p) const {
+        return crop.local().limit({p.x-crop.x,p.y-crop.y});
+    }
+    Tool down(Point p,bool twice=false){
+        if(drag!=Idle) return None;
+        pointer=anchor=p;
+        previous=crop;
+        if(settings){
+            if(hidden || !panel().has(p) || p.y<panel().y+px(42)) settings=false;
+            else for(int i=0;i<5;++i) if(option(i).has(p)){ configure(i); break; }
+            return None;
+        }
+        if(reviewing){
+            if(!hidden && confirmButton().has(p) && !twice) return Copy;
+            reviewing=false;
+            return None;
+        }
+        if(ready() && !hidden && toolbar().has(p)) return action(hit(p));
+        if(twice && tool==Move && crop.has(p)) return Copy;
+        int i=corner(p);
+        if(i>=0){
+            anchor={i&1?crop.x:crop.right(),i&2?crop.y:crop.bottom()};
+            drag=Resizing;
+        } else if(crop.has(p) && tool!=Move){
+            marks.push_back({tool,local(p),local(p),colors[color]});
+            drag=Drawing;
+            motion(p); // A repaint can arrive before the first drag event.
+        } else if(marks.empty()){
+            if(crop.has(p)) drag=Moving;
+            else { drag=Selecting; crop={}; tool=Move; }
+        }
+        return None;
+    }
+    void motion(Point p) {
+        pointer=screen.bounds().limit(p);
+        switch(drag){
+            case Idle: break;
+            case Moving:
+                crop.x=std::clamp(previous.x+pointer.x-anchor.x,0,screen.w-crop.w);
+                crop.y=std::clamp(previous.y+pointer.y-anchor.y,0,screen.h-crop.h);
+                break;
+            case Selecting: case Resizing: crop=between(anchor,pointer); break;
+            case Drawing:{
+                auto &m=marks.back();
+                m.b=local(pointer);
+                if(m.tool==Solid || m.tool==Mosaic){
+                    // Include both endpoint pixels, even for reverse drags and clicks.
+                    auto a=local(anchor);
+                    m.a={std::min(a.x,m.b.x),std::min(a.y,m.b.y)};
+                    m.b={std::min(crop.w,std::max(a.x,m.b.x)+1),
+                         std::min(crop.h,std::max(a.y,m.b.y)+1)};
+                }
+                refresh();
+                break;
+            }
+        }
+    }
+    void up(Point p) {
+        if(drag==Idle) return;
+        motion(p);
+        if(crop.empty()) crop=previous;
+        bool removeBox=drag==Drawing && marks.back().tool==Box && between(marks.back().a,marks.back().b).empty();
+        drag=Idle;
+        if(removeBox){ marks.pop_back(); refresh(); }
+        else if(!marks.empty()) report=verify(flat,privacy.adjusted(marks,crop.local()));
+        else refresh();
+    }
+};
+} // namespace snap

@@ -1,0 +1,12 @@
+[req]
+distinguished_name = name
+prompt = no
+x509_extensions = extensions
+
+[name]
+CN = Kacha Local Build
+
+[extensions]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
