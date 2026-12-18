@@ -32,6 +32,15 @@ struct Privacy {
         if(scope==Scope::Original) return result;
         for(auto &m:result){
             if(m.tool!=Solid && m.tool!=Mosaic) continue;
+            if(m.radius){
+                m.radius+=12;
+                if(scope==Scope::Padded) continue;
+                m.a={0,std::max(0,m.a.y-m.radius)};
+                m.b={bounds.w,std::min(bounds.h,m.b.y+m.radius+1)};
+                m.path.clear();
+                m.radius=0;
+                continue;
+            }
             auto r=between(m.a,m.b);
             m.a=bounds.limit({scope==Scope::Row?0:r.x-12,r.y-12});
             m.b=bounds.limit({scope==Scope::Row?bounds.w:r.right()+12,r.bottom()+12});

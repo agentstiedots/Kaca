@@ -26,7 +26,8 @@ HGDIOBJ oldSurface=nullptr;
 constexpr wchar_t prefKey[]=L"Software\\FangYin";
 Shortcut shortcut;
 int shortcutId=0;
-bool editingShortcut=false;
+HWND settingsWindow=nullptr;
+std::string feedback;
 
 void updateTip(){
     auto label=shortcut.label(false);
@@ -55,45 +56,6 @@ bool bindShortcut(HWND window,Shortcut next,bool save){
     shortcut=next;
     return true;
 }
-void selectShortcut(HWND dialog,Shortcut value){
-    for(int i=0;i<3;++i) CheckDlgButton(dialog,201+i,(value.modifiers&(1<<i))?BST_CHECKED:BST_UNCHECKED);
-    SendDlgItemMessage(dialog,204,CB_SETCURSEL,value.key,0);
-}
-INT_PTR CALLBACK shortcutDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM){
-    if(msg==WM_INITDIALOG){
-        for(int i=0;i<Shortcut::count;++i){
-            auto label=Shortcut{0,i}.keyName();
-            std::wstring name(label.begin(),label.end());
-            SendDlgItemMessage(dialog,204,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name.c_str()));
-        }
-        selectShortcut(dialog,shortcut);
-        return TRUE;
-    }
-    if(msg!=WM_COMMAND) return FALSE;
-    switch(LOWORD(wp)){
-        case 206:
-            selectShortcut(dialog,Shortcut{});
-            SetDlgItemText(dialog,205,L"默认组合为 Ctrl + Shift + X，点保存生效。");
-            return TRUE;
-        case IDOK:{
-            Shortcut value{0,int(SendDlgItemMessage(dialog,204,CB_GETCURSEL,0,0))};
-            for(int i=0;i<3;++i) if(IsDlgButtonChecked(dialog,201+i)==BST_CHECKED) value.modifiers|=1<<i;
-            if(!value.valid(7)){
-                SetDlgItemText(dialog,205,L"字母和数字需搭配 Ctrl 或 Alt。");
-            } else if(!bindShortcut(GetParent(dialog),value,true)){
-                SetDlgItemText(dialog,205,L"组合已占用或无法保存，请换一组。原设置已保留。");
-            } else {
-                updateTip();
-                Shell_NotifyIcon(NIM_MODIFY,&tray);
-                EndDialog(dialog,IDOK);
-            }
-            return TRUE;
-        }
-        case IDCANCEL: EndDialog(dialog,IDCANCEL); return TRUE;
-    }
-    return FALSE;
-}
-
 Privacy loadPreferences(){
     DWORD code=0,bytes=sizeof(code);
     auto status=RegGetValueW(HKEY_CURRENT_USER,prefKey,L"PrivacyMode",RRF_RT_REG_DWORD,
@@ -135,6 +97,10 @@ struct WinCanvas : Canvas {
         pen.SetLineCap(gp::LineCapRound,gp::LineCapRound,gp::DashCapRound);
         g.DrawLine(&pen,a.x,a.y,b.x,b.y);
     }
+    void ring(Point center,int radius,double width,Color color) override {
+        gp::Pen pen{gp::Color(color),float(width)};
+        g.DrawEllipse(&pen,center.x-radius,center.y-radius,2*radius,2*radius);
+    }
     void label(Rect r,const std::string &s,double size,Color color) override {
         WCHAR text[160]{};
         MultiByteToWideChar(CP_UTF8,0,s.c_str(),-1,text,160);
@@ -149,6 +115,132 @@ struct WinCanvas : Canvas {
                      gp::PointF(r.x+r.w*.5f,r.y+r.h*.5f),&fmt,&brush);
     }
 };
+
+void recordShortcut(Shortcut value){
+    if(!value.valid(7)){
+        feedback="请按 Ctrl 或 Alt 加字母、数字，或按 F1–F12";
+    } else if(!bindShortcut(GetWindow(settingsWindow,GW_OWNER),value,true)){
+        feedback="此组合不可用，已保留原快捷键";
+    } else {
+        updateTip();
+        Shell_NotifyIcon(NIM_MODIFY,&tray);
+        feedback="已保存，立即生效";
+    }
+    InvalidateRect(settingsWindow,nullptr,FALSE);
+}
+bool recordKey(const MSG &msg){
+    if(msg.message!=WM_KEYDOWN && msg.message!=WM_SYSKEYDOWN) return false;
+    auto vk=msg.wParam;
+    if(vk==VK_ESCAPE || vk==VK_RETURN || vk==VK_TAB || vk==VK_SPACE ||
+       (vk==VK_F4 && GetKeyState(VK_MENU)<0)) return false;
+    if((msg.lParam&(1<<30)) || vk==VK_CONTROL || vk==VK_SHIFT || vk==VK_MENU) return true;
+    int modifiers=(GetKeyState(VK_CONTROL)<0?Shortcut::Control:0) |
+                  (GetKeyState(VK_SHIFT)<0?Shortcut::Shift:0) |
+                  (GetKeyState(VK_MENU)<0?Shortcut::Alt:0);
+    int key=vk>='A' && vk<='Z'?int(vk-'A'):vk>='0' && vk<='9'?int(vk-'0')+26:
+            vk>=VK_F1 && vk<=VK_F12?int(vk-VK_F1)+36:-1;
+    recordShortcut({modifiers,key});
+    return true;
+}
+
+INT_PTR CALLBACK shortcutDialog(HWND dialog,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_INITDIALOG){
+        feedback=shortcutId?"直接按下新组合键，自动保存":"当前组合不可用，请按下新的快捷键";
+        return TRUE;
+    }
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps;
+        auto dc=BeginPaint(dialog,&ps);
+        RECT bounds;
+        GetClientRect(dialog,&bounds);
+        {
+            WinCanvas c(dc);
+            int w=bounds.right,h=bounds.bottom;
+            double scale=w/390.;
+            c.fill({0,0,w,h},0,0xfff8f8fc);
+            c.label({0,0,w,h/4},"截图快捷键",18*scale,ink);
+            c.fill({w/16,h/4,w*7/8,h/3},int(15*scale),mist);
+            int count=1+!!(shortcut.modifiers&1)+!!(shortcut.modifiers&2)+!!(shortcut.modifiers&4);
+            int x=(w-count*w/6)/2;
+            auto cap=[&](const std::string &name){
+                Rect key{x+w/100,h/4+h/17,w/6-w/50,h/3-2*(h/17)};
+                c.fill(key,int(10*scale),white);
+                c.label(key,name,16*scale,ink);
+                x+=w/6;
+            };
+            if(shortcut.modifiers&Shortcut::Control) cap("Ctrl");
+            if(shortcut.modifiers&Shortcut::Alt) cap("Alt");
+            if(shortcut.modifiers&Shortcut::Shift) cap("Shift");
+            cap(shortcut.keyName());
+            c.label({0,h*7/12,w,h/5},feedback,13*scale,blue);
+        }
+        EndPaint(dialog,&ps);
+        return TRUE;
+    }
+    if(msg==WM_DRAWITEM){
+        auto item=reinterpret_cast<DRAWITEMSTRUCT *>(lp);
+        WinCanvas c(item->hDC);
+        Rect r{0,0,int(item->rcItem.right),int(item->rcItem.bottom)};
+        bool done=item->CtlID==IDOK;
+        c.fill(r,0,0xfff8f8fc);
+        c.fill(r,r.h/2,(item->itemState&ODS_SELECTED)?0xffc8c4fa:done?blue:mist);
+        c.label(r,done?"完成":"恢复默认",r.h*.44,done?white:blue);
+        return TRUE;
+    }
+    if(msg==WM_COMMAND && LOWORD(wp)==206){recordShortcut({});return TRUE;}
+    if(msg==WM_CLOSE || (msg==WM_COMMAND && (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL))){
+        DestroyWindow(dialog);
+        return TRUE;
+    }
+    if(msg==WM_DESTROY) settingsWindow=nullptr;
+    return FALSE;
+}
+
+HWND textInput=nullptr;
+HFONT inputFont=nullptr;
+void beginText(HWND window){
+    int width=std::min(editor->crop.w,editor->px(260)),height=editor->px(32);
+    auto p=editor->textOrigin(width,height);
+    textInput=CreateWindowEx(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
+        editor->crop.x+p.x,editor->crop.y+p.y,std::max(width,40),height,window,nullptr,GetModuleHandle(nullptr),nullptr);
+    if(!textInput) return;
+    inputFont=CreateFont(-editor->px(19),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
+    SendMessage(textInput,WM_SETFONT,(WPARAM)inputFont,TRUE);
+    SetFocus(textInput);
+}
+Image textBitmap(const std::wstring &text){
+    gp::Font font(L"Microsoft YaHei UI",float(editor->px(19)),gp::FontStyleBold,gp::UnitPixel);
+    gp::Font fallback(L"Segoe UI",float(editor->px(19)),gp::FontStyleBold,gp::UnitPixel);
+    const gp::Font *use=font.IsAvailable()?&font:&fallback;
+    gp::RectF bounds;
+    {
+        gp::Graphics g(buffer);
+        if(g.MeasureString(text.c_str(),-1,use,gp::PointF(0,0),&bounds)!=gp::Ok) return {};
+    }
+    int w=std::min(editor->crop.w,int(std::ceil(bounds.Width)));
+    int h=std::min(editor->crop.h,int(std::ceil(bounds.Height)));
+    if(w<=0 || h<=0) return {};
+    Image img(w,h);
+    gp::Bitmap bitmap(w,h,w*4,PixelFormat32bppPARGB,(BYTE*)img.pixels.data());
+    gp::Graphics g(&bitmap);
+    g.SetTextRenderingHint(gp::TextRenderingHintAntiAliasGridFit);
+    gp::SolidBrush brush{gp::Color(colors[editor->color])};
+    if(g.DrawString(text.c_str(),-1,use,gp::PointF(0,0),&brush)!=gp::Ok) return {};
+    return img;
+}
+void endText(HWND window,bool commit){
+    if(!textInput) return;
+    std::wstring text(GetWindowTextLength(textInput)+1,L'\0');
+    text.resize(GetWindowText(textInput,text.data(),int(text.size())));
+    DestroyWindow(textInput);
+    textInput=nullptr;
+    DeleteObject(inputFont);
+    inputFont=nullptr;
+    if(commit && text.find_first_not_of(L" \t\r\n")!=std::wstring::npos) editor->addText(textBitmap(text));
+    SetFocus(window);
+    InvalidateRect(window,nullptr,FALSE);
+}
 
 BITMAPINFO format(int width,int height) {
     BITMAPINFO info{};
@@ -199,6 +291,7 @@ void releaseBuffer(){
     oldSurface=nullptr; surface=nullptr; buffer=nullptr;
 }
 void finish(HWND window){
+    endText(window,false);
     ReleaseCapture();
     ShowWindow(window,SW_HIDE);
     editor.reset();
@@ -240,9 +333,10 @@ void start(HWND window){
     InvalidateRect(window,nullptr,FALSE);
 }
 void apply(HWND window,Tool t){
+    if(t==Text){ beginText(window); return; }
     if(t==Cancel){ finish(window); return; }
     if(t==Copy && editor->prepareCopy()){
-        if(copyImage(window,editor->flat,editor->report.tiles || editor->report.solids)){finish(window);return;}
+        if(copyImage(window,editor->flat,editor->report.masked())){finish(window);return;}
         editor->copyError=true;
     }
     InvalidateRect(window,nullptr,FALSE);
@@ -257,11 +351,6 @@ void menu(HWND window){
     AppendMenu(popup,MF_STRING,1,startText.c_str());
     AppendMenu(popup,MF_STRING,3,L"设置截图快捷键…");
     AppendMenu(popup,MF_SEPARATOR,0,nullptr);
-    AppendMenu(popup,MF_GRAYED,0,L"拖选区域，回车复制，Ctrl + V 粘贴");
-    AppendMenu(popup,MF_GRAYED,0,L"R 矩形    L 直线    M 马赛克    S 实色");
-    AppendMenu(popup,MF_GRAYED,0,L"选区后按 P 设置遮挡范围和复制保护");
-    AppendMenu(popup,MF_GRAYED,0,L"左键截图，右键菜单");
-    AppendMenu(popup,MF_SEPARATOR,0,nullptr);
     AppendMenu(popup,MF_STRING,2,L"退出 Kaca");
     previous=GetForegroundWindow();
     SetForegroundWindow(window);
@@ -271,9 +360,8 @@ void menu(HWND window){
     if(cmd==1) SetTimer(window,1,120,nullptr);
     else if(cmd==2) DestroyWindow(window);
     else if(cmd==3){
-        editingShortcut=true;
-        DialogBox(GetModuleHandle(nullptr),MAKEINTRESOURCE(101),window,shortcutDialog);
-        editingShortcut=false;
+        settingsWindow=CreateDialog(GetModuleHandle(nullptr),MAKEINTRESOURCE(101),window,shortcutDialog);
+        if(settingsWindow){ShowWindow(settingsWindow,SW_SHOW);SetForegroundWindow(settingsWindow);}
     }
 }
 LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
@@ -282,11 +370,11 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
     if(restart && msg==restart){Shell_NotifyIcon(NIM_ADD,&tray);return 0;}
     switch(msg){
         case WM_HOTKEY:
-            if(editingShortcut) return 0;
+            if(settingsWindow) return 0;
             if(!editor) previous=GetForegroundWindow();
             start(window); return 0;
         case trayMsg:
-            if(editor || editingShortcut) return 0;
+            if(editor || settingsWindow) return 0;
             if(lp==WM_LBUTTONUP){previous=GetForegroundWindow();SetTimer(window,1,100,nullptr);}
             if(lp==WM_RBUTTONUP) menu(window);
             return 0;
@@ -303,6 +391,10 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
         }
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
             if(editor){
+                if(textInput){
+                    endText(window,true);
+                    if(!editor->toolbar().has(p)) return 0;
+                }
                 Tool result=editor->down(p,msg==WM_LBUTTONDBLCLK);
                 if(editor->drag!=Editor::Idle) SetCapture(window);
                 apply(window,result);
@@ -314,14 +406,19 @@ LRESULT CALLBACK process(HWND window,UINT msg,WPARAM wp,LPARAM lp){
         case WM_MOUSEMOVE:
             if(editor){
                 auto hover=editor->hit(editor->pointer);
+                bool wasBrush=editor->brushCursor();
                 editor->motion(p);
-                if(editor->drag!=Editor::Idle || hover!=editor->hit(p)) InvalidateRect(window,nullptr,FALSE);
+                if(wasBrush || editor->brushCursor() || editor->drag!=Editor::Idle || hover!=editor->hit(p)) InvalidateRect(window,nullptr,FALSE);
                 auto cursor=editor->clickable(p)?IDC_HAND:
+                    editor->tool==Text && editor->crop.has(p)?IDC_IBEAM:
                     editor->tool==Move && editor->crop.has(p)?IDC_SIZEALL:IDC_CROSS;
                 SetCursor(LoadCursor(nullptr,cursor));
             }
             return 0;
-        case WM_RBUTTONDOWN: case WM_DISPLAYCHANGE:
+        case WM_RBUTTONDOWN:
+            if(textInput){ endText(window,false); return 0; }
+            [[fallthrough]];
+        case WM_DISPLAYCHANGE:
             if(editor) finish(window);
             return 0;
         case WM_KEYDOWN:
@@ -360,7 +457,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
     wc.hIcon=LoadIcon(instance,MAKEINTRESOURCE(1));
     RegisterClass(&wc);
     HWND window=CreateWindowEx(WS_EX_TOPMOST|WS_EX_TOOLWINDOW,wc.lpszClassName,L"Kaca",
-        WS_POPUP,0,0,0,0,nullptr,nullptr,instance,nullptr);
+        WS_POPUP|WS_CLIPCHILDREN,0,0,0,0,nullptr,nullptr,instance,nullptr);
     if(!window) return 1;
     DWORD stored=0,bytes=sizeof(stored);
     if(RegGetValueW(HKEY_CURRENT_USER,prefKey,L"CaptureShortcut",RRF_RT_REG_DWORD,nullptr,&stored,&bytes)==ERROR_SUCCESS)
@@ -376,7 +473,23 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
     Shell_NotifyIcon(NIM_ADD,&tray);
     menu(window);
     MSG msg;
-    while(GetMessage(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessage(&msg);}
+    while(GetMessage(&msg,nullptr,0,0)>0){
+        if(settingsWindow && (msg.hwnd==settingsWindow || IsChild(settingsWindow,msg.hwnd))){
+            if(recordKey(msg) || IsDialogMessage(settingsWindow,&msg)) continue;
+        }
+        if(textInput && msg.hwnd==textInput && msg.message==WM_KEYDOWN){
+            if(msg.wParam==VK_RETURN || msg.wParam==VK_ESCAPE){
+                endText(window,msg.wParam==VK_RETURN);
+                continue;
+            }
+            if(msg.wParam=='A' && GetKeyState(VK_CONTROL)<0){
+                SendMessage(textInput,EM_SETSEL,0,-1);
+                continue;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
     gp::GdiplusShutdown(token);
     return 0;
 }

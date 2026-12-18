@@ -15,4 +15,4 @@ else
     bash scripts/sign-local.sh "$app"
 fi
 codesign --verify --strict --deep "$app"
-ditto -c -k --keepParent --norsrc "$app" dist/Kaca-1.3.0-macOS.zip
+ditto -c -k --keepParent --norsrc "$app" dist/Kaca-1.4.1-macOS.zip

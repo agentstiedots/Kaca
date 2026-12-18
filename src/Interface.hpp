@@ -6,11 +6,13 @@ struct Canvas {
     virtual void bitmap(const Image &,Rect source,Point dest)=0;
     virtual void fill(Rect r,int radius,Color color)=0;
     virtual void line(Point a,Point b,double width,Color color)=0;
+    virtual void ring(Point center,int radius,double width,Color color)=0;
     virtual void label(Rect r,const std::string &s,double size,Color color)=0;
+    virtual bool symbol(Tool,Rect,double,Color){ return false; }
     virtual ~Canvas()=default;
 };
 
-constexpr Color white=0xffffffff, ink=0xff23314a, blue=0xff2263ed, mist=0xffe7efff, mint=0xff9afad5;
+constexpr Color white=0xffffffff, ink=0xff23314a, blue=0xff6052ec, mist=0xffeceaff, mint=0xff9afad5;
 inline void privacyPanel(Canvas &c,const Editor &e){
     auto p=e.panel();
     auto px=[&](int v){return e.px(v);};
@@ -30,7 +32,7 @@ inline void privacyPanel(Canvas &c,const Editor &e){
         if(chosen) c.fill(e.option(i),px(10),blue);
         text(e.option(i),modes[i],13,chosen?white:muted);
     }
-    const char *details[]={"实色按框选范围，马赛克补齐完整色块",
+    const char *details[]={"涂抹沿笔迹覆盖，框选补齐完整色块",
                            "四周多遮 12 像素，减少边缘残留",
                            "遮住选区整行，上下各多遮 12 像素"};
     text(rect(0,85,308,32),details[int(e.privacy.scope)],12,muted);
@@ -43,6 +45,30 @@ inline void privacyPanel(Canvas &c,const Editor &e){
         c.fill({p.x+px(on?271:255),row.y+px(12),px(16),px(16)},px(8),white);
     }
     text(rect(0,202,308,30),e.saveError?"设置未能保存，仅对本次有效":"应用于本图全部遮挡和后续截图",12,e.saveError?0xffb33328:muted);
+}
+inline void brushControls(Canvas &c,const Editor &e){
+    auto bar=e.brushBar();
+    if(bar.empty()) return;
+    auto px=[&](double v){return e.px(v);};
+    for(int i=5;i>0;--i){
+        int d=px(i);
+        c.fill({bar.x-d,bar.y-d+px(2),bar.w+2*d,bar.h+2*d},px(15+i),0x09071938);
+    }
+    c.fill(bar,px(15),0xfffdfdff);
+    c.fill({bar.x+px(126),bar.y+px(12),std::max(1,px(1)),px(20)},0,0xffdce3ef);
+    for(int i=0;i<5;++i){
+        auto b=e.brushOption(i);
+        bool selected=i<2?(i==0)==e.freehand:(e.freehand && i-2==e.brushSize);
+        if(i<2){
+            if(selected) c.fill(b,px(11),blue);
+            c.label(b,i?"框选":"涂抹",13*e.scale,selected?white:ink);
+        } else {
+            Point center{b.x+b.w/2,b.y+b.h/2};
+            int radius=px(4+(i-2)*3);
+            if(selected) c.ring(center,px(14),1.6*e.scale,blue);
+            c.fill({center.x-radius,center.y-radius,2*radius,2*radius},radius,selected?blue:0xff8892a6);
+        }
+    }
 }
 inline void draw(Canvas &c,const Editor &e) {
     auto px=[&](double v){return e.px(v);};
@@ -58,7 +84,7 @@ inline void draw(Canvas &c,const Editor &e) {
         if(e.hidden) return;
         auto bar=e.toolbar();
         c.fill(bar,px(14),0xff22324c);
-        c.label({bar.x,bar.y,px(300),bar.h},"检查边缘与上下文    空格隐藏    Esc 返回",13*e.scale,white);
+        c.label({bar.x,bar.y,bar.w-px(112),bar.h},"检查边缘与上下文    空格隐藏    Esc 返回",13*e.scale,white);
         pill(e.confirmButton(),"确认复制  ↵",white,blue);
         return;
     }
@@ -79,6 +105,11 @@ inline void draw(Canvas &c,const Editor &e) {
     };
     outline(edge+1,edge+1,white);
     outline(edge,edge,blue);
+    if(e.brushCursor()){
+        int radius=e.brushRadius();
+        c.ring(e.pointer,radius,3*e.scale,0xa01d2038);
+        c.ring(e.pointer,radius,1.5*e.scale,white);
+    }
     if(e.hidden || e.drag==Editor::Drawing) return;
     if(e.marks.empty() && e.tool==Move){
         for(int x:{r.x,r.right()}) for(int y:{r.y,r.bottom()}){
@@ -95,25 +126,36 @@ inline void draw(Canvas &c,const Editor &e) {
         if(!e.report.valid) { size="遮挡校验失败，已阻止复制"; text=0xffffb5ae; width=px(185); }
         else if(e.missingMask){ size="尚未打码，按 M 或 S 遮挡后再复制"; text=0xffffcf92; width=px(234); }
         else if(e.copyError) { size="成图检查或复制失败，请重试"; text=0xffffb5ae; width=px(198); }
-        else if(e.report.tiles || e.report.solids){
+        else if(e.brushing() && e.privacy.scope==Scope::Row){
+            size+="    整行模式 · 按 P 调整范围";
+            width=px(288);
+        } else if(e.report.brushes){
+            size+="    ✓  "+std::to_string(e.report.brushes)+" 笔涂抹 · 遮挡已校验";
+            text=mint; width=px(295);
+        } else if(e.report.tiles || e.report.solids){
             size+="    ✓  ";
             if(e.report.tiles) size+=std::to_string(e.report.tiles)+" 块 ≥ 24×24";
             if(e.report.tiles && e.report.solids) size+="  +  ";
             if(e.report.solids) size+="实色";
             size+=" 已校验"; text=mint;
             width=px(e.report.tiles?(e.report.solids?318:276):225);
+        } else if(e.brushing() && e.privacy.scope!=Scope::Row){
+            size+="    拖动涂抹 · 1 / 2 / 3 换粗细";
+            width=px(285);
         } else if(e.tool==Mosaic || e.tool==Solid) {
             size+=e.privacy.scope==Scope::Row?"    整行遮挡":e.privacy.scope==Scope::Padded?"    扩边 12 px":"    原范围";
             size+=e.tool==Solid?" · 实色":small(r)?" · 小图改用实色":" · ≥ 24×24";
             width=px(285);
+        } else if(e.tool==Text){ size+="    点击选区输入文字"; width=px(240);
         } else if(e.privacy.requireMask){ size+="    需打码后复制"; width=px(217);
         } else if(inside){ size+="    按住空格隐藏工具栏"; width=px(255); }
     }
     // Keep the verification message outside the export area whenever possible.
     int sy=r.y-px(38);
-    if(e.ready() && bar.y<r.y) sy=bar.y-px(38);
+    auto brush=e.brushBar();
+    if(e.ready() && bar.y<r.y) sy=(!brush.empty()?std::min(brush.y,bar.y):bar.y)-px(38);
     if(sy<px(5)){
-        int below=(e.ready() && bar.y>=r.bottom()?bar.bottom():r.bottom())+px(10);
+        int below=(e.ready() && bar.y>=r.bottom()?std::max(bar.bottom(),brush.bottom()):r.bottom())+px(10);
         sy=below+px(35)<=s.h?below:r.y+px(10);
     }
     if(sy+px(29)>s.h) sy=std::max(px(5),bar.y-px(38));
@@ -121,11 +163,11 @@ inline void draw(Canvas &c,const Editor &e) {
     if(!e.ready()) return;
     for(int i=6;i>0;--i){
         int d=px(i);
-        c.fill({bar.x-d,bar.y-d+px(3),bar.w+2*d,bar.h+2*d},px(14+i),0x08071938);
+        c.fill({bar.x-d,bar.y-d+px(3),bar.w+2*d,bar.h+2*d},px(18+i),0x08071938);
     }
-    c.fill(bar,px(14),0xfffbfcff);
-    for(int offset:{161,281}){
-        c.fill({bar.x+px(offset),bar.y+px(13),std::max(1,px(1)),px(22)},0,0xffdce3ef);
+    c.fill(bar,px(18),0xfffdfdff);
+    for(int offset:{241,367}){
+        c.fill({bar.x+px(offset),bar.y+px(15),std::max(1,px(1)),px(22)},0,0xffdce3ef);
     }
     Tool hover=e.hit(e.pointer);
     for(int i=0;i<None;++i){
@@ -135,7 +177,7 @@ inline void draw(Canvas &c,const Editor &e) {
         Color pen=disabled?0xffabb6c8:t==Copy?white:selected?blue:ink;
         if(t==Shield) pen=0xff087b67;
         if(t==Copy || selected || (hover==t && !disabled))
-            c.fill(b,px(10),t==Copy?(hover==t?0xff154ed0:blue):selected?mist:0xffedf1f8);
+            c.fill(b,px(12),t==Copy?(hover==t?0xff4737d7:blue):selected?mist:0xffedf1f8);
         auto pt=[&](double x,double y){ return Point{b.x+b.w/2+px(x),b.y+b.h/2+px(y)}; };
         auto ln=[&](double x,double y,double u,double v,double weight=1.85){
             c.line(pt(x,y),pt(u,v),weight*e.scale,pen);
@@ -143,6 +185,7 @@ inline void draw(Canvas &c,const Editor &e) {
         auto square=[&](double x,double y,int w,int radius,Color color){
             auto p=pt(x,y); c.fill({p.x,p.y,px(w),px(w)},px(radius),color);
         };
+        if(c.symbol(t,b,e.scale,pen)) continue;
         switch(t){
             case Move:
                 ln(0,-9,0,9); ln(-9,0,9,0);
@@ -150,6 +193,8 @@ inline void draw(Canvas &c,const Editor &e) {
                 break;
             case Box: ln(-8,-7,8,-7);ln(-8,7,8,7);ln(-8,-7,-8,7);ln(8,-7,8,7);break;
             case Line: ln(-7,7,7,-7,2.3); square(-9,5,4,2,pen); square(5,-9,4,2,pen);break;
+            case Arrow: ln(-8,8,7,-7,2.2);ln(-4,-7,7,-7,2.2);ln(7,-7,7,4,2.2);break;
+            case Text: ln(-7,-7,7,-7);ln(0,-7,0,8);ln(-3,8,3,8);ln(-7,-7,-7,-4);ln(7,-7,7,-4);break;
             case Mosaic:
                 for(int y=-1;y<=1;++y) for(int x=-1;x<=1;++x)
                     square(x*6-2.5,y*6-2.5,5,1,(x+y)%2?0xff98accb:pen);
@@ -167,13 +212,16 @@ inline void draw(Canvas &c,const Editor &e) {
         }
     }
     if(e.settings){privacyPanel(c,e);return;}
-    if(hover!=None){
-        static const char *names[]={"移动选区  V","矩形  R","直线  L","马赛克  M","实色遮挡  S","切换颜色","隐私设置  P","撤销  Z","取消  Esc","复制  Enter"};
+    brushControls(c,e);
+    if(hover!=None && !(hover==Mosaic && e.tool==Mosaic)){
+        static const char *names[]={"移动选区  V","矩形  R","直线  L","箭头  W","文字  T","切换颜色","马赛克  M","实色遮挡  S","隐私设置  P","撤销  Z","取消  Esc","复制  Enter"};
         int w=px(112),y=bar.y-px(37);
         if(bar.bottom()+px(40)<s.h && bar.y>=r.bottom()) y=bar.bottom()+px(7);
         if(y<0) y=bar.bottom()+px(7);
         int x=std::clamp(e.button(hover).x+px(18)-w/2,px(5),s.w-w-px(5));
         if(std::abs(y-sy)<px(32)) y=bar.y<r.y?bar.bottom()+px(7):bar.y-px(37);
+        if(!brush.empty() && y<brush.bottom() && y+px(29)>brush.y && x<brush.right() && x+w>brush.x)
+            y=brush.y>bar.y?bar.y-px(37):bar.bottom()+px(7);
         pill({x,y,w,px(29)},hover==Move && !e.marks.empty()?"标注后已锁定":hover==Undo && e.marks.empty()?"重选区域  Z":names[hover]);
     }
 }

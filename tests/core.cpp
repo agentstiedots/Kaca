@@ -62,7 +62,7 @@ static void testEditor(){
     }
     e.key('r');drag({50,40},{300,90});
     e.key('l');drag({110,100},{110,240});
-    e.key('m');drag({100,60},{110,60});
+    e.key('f');drag({100,60},{110,60});
     e.key('s');drag({400,110},{650,158});
     assert(e.prepareCopy() && e.report.tiles>0 && e.report.solids==1);
     assert(e.flat.row(80)[70]==colors[0]);
@@ -74,11 +74,124 @@ static void testEditor(){
     assert(e.prepareCopy() && e.flat.row(40)[60]==0xff000000);
     e.key('z');assert(e.crop.empty());
     e.key('a');assert(e.crop.w==1200 && e.crop.h==700);
-    e.key('m');
+    e.key('f');
     e.down({1199,699});assert(!e.prepareCopy());e.up({1300,800});
     assert(e.prepareCopy() && e.report.tiles==1);
     assert(e.key(27)==Cancel);
     std::cout<<"selection, resize, move, controls, keyboard, undo, copy gate OK\n";
+}
+
+static void testBrushGeometry(){
+    std::mt19937 rng(184);
+    for(int sample=0;sample<240;++sample){
+        int w=1+int(rng()%140),h=1+int(rng()%115);
+        Image original(w,h),changed(w,h),out,other;
+        original.opaque();changed.opaque();
+        auto point=[&](){return Point{int(rng()%w),int(rng()%h)};};
+        Mark m{Mosaic,{},{}};
+        m.radius=1+int(rng()%45);
+        m.path={point(),point(),point()};
+        if(sample%4==0) m.path.resize(1);
+        // Independent full-image reference using integer dot and cross products.
+        auto inside=[&](int x,int y){
+            auto prev=m.path.front();
+            for(auto p:m.path){
+                long long dx=p.x-prev.x,dy=p.y-prev.y,u=x-prev.x,v=y-prev.y;
+                long long length=dx*dx+dy*dy,dot=u*dx+v*dy,cross=u*dy-v*dx;
+                int r2=m.radius*m.radius;
+                if(dot<=0 ? u*u+v*v<=r2 : dot>=length ? (u-dx)*(u-dx)+(v-dy)*(v-dy)<=r2 : cross*cross<=r2*length)
+                    return true;
+                prev=p;
+            }
+            return false;
+        };
+        for(int y=0;y<h;++y) for(int x=0;x<w;++x)
+            if(inside(x,y)) changed.row(y)[x]=0xffffffff;
+        render(original,original.bounds(),{m},1,out);
+        render(changed,changed.bounds(),{m},1,other);
+        assert(out.pixels==other.pixels && verify(out,{m}).valid);
+        for(int y=0;y<h;++y) for(int x=0;x<w;++x)
+            assert((out.row(y)[x]!=0xff000000)==inside(x,y));
+    }
+    std::cout<<"240 freehand paths: exact coverage and source independence OK\n";
+}
+
+static void testBrush(){
+    Image original(960,640);
+    original.opaque();
+    Editor e(std::move(original),1,Privacy{Scope::Original,true});
+    e.down({40,40}); e.up({890,490});
+    e.key('m');
+    assert(e.brushing() && !e.prepareCopy());
+    auto choose=[&](int i){
+        auto b=e.brushOption(i);
+        Point p{b.x+b.w/2,b.y+b.h/2};
+        assert(e.clickable(p));
+        e.down(p);e.up(p);
+    };
+    choose(1);assert(!e.brushing());
+    choose(0);assert(e.brushing());
+    choose(4);assert(e.brushSize==2);
+    choose(3);assert(e.brushSize==1 && e.marks.empty());
+    e.down({100,100}); e.motion({750,100}); e.motion({750,400});
+    assert(!e.prepareCopy() && e.flat.row(60)[390]!=0xff000000);
+    auto live=e.flat.pixels;
+    e.up({750,400});
+    assert(e.prepareCopy() && e.flat.pixels==live && e.marks.size()==1);
+    assert(e.report.brushes==1 && e.report.tiles>0);
+    assert(e.flat.row(260)[390]==0xff000000);
+    for(int x=60;x<=710;++x) assert(e.flat.row(60)[x]!=0xff000000);
+    for(int y=60;y<=360;++y) assert(e.flat.row(y)[710]!=0xff000000);
+    e.flat.row(60)[390]^=1;
+    assert(!e.prepareCopy());
+    e.refresh();
+    e.flat.row(60)[60-e.brushRadius()]^=1;
+    assert(!e.prepareCopy());
+    e.refresh();
+    e.key('1');
+    int radius=e.brushRadius();
+    e.down({400,300}); e.up({400,300});
+    assert(e.prepareCopy() && e.report.brushes==2);
+    assert(e.flat.row(260)[360]!=0xff000000 && e.flat.row(260+radius)[360+radius]==0xff000000);
+    e.key('z');assert(e.flat.pixels==live);
+    e.configure(1); assert(e.flat.row(90)[390]!=0xff000000);
+    e.configure(2); assert(e.flat.row(60)[849]!=0xff000000);
+    e.configure(0); assert(e.flat.pixels==live);
+    e.key('z'); assert(e.marks.empty() && !e.prepareCopy());
+    e.key('3');
+    e.down({41,41}); e.up({950,590});
+    assert(e.prepareCopy() && e.flat.row(0)[0]!=0xff000000 && e.flat.row(449)[849]!=0xff000000);
+    e.key('f');e.down({80,80});e.up({188,206});
+    e.key('m');e.down({210,210});e.up({50,50});
+    assert(e.prepareCopy());
+    auto result=e.flat.pixels;
+    e.refresh();assert(result==e.flat.pixels);
+    std::cout<<"Freehand curves, high-speed jumps, dots, overlap, edges, scopes, tampering and undo OK\n";
+}
+
+static void testAnnotations(){
+    Image source(800,600);
+    source.opaque();
+    Editor e(std::move(source),1,Privacy{Scope::Original});
+    e.key('a'); e.key('w');
+    assert(e.tool==Arrow);
+    e.down({210,90});e.up({30,90});
+    assert(e.flat.row(90)[100]==colors[0] && e.flat.row(95)[44]!=0xff000000);
+    e.key('t');assert(e.down({799,599})==Text);
+    Image glyph(36,36);
+    std::fill(glyph.pixels.begin(),glyph.pixels.end(),0x80800000);
+    e.addText(std::move(glyph));
+    assert(e.prepareCopy() && e.flat.row(599)[799]==0xff800000);
+    e.key('z');assert(e.marks.size()==1);
+    e.key('f');e.down({24,68});e.up({232,122});
+    e.key('t');assert(e.down({50,76})==Text);
+    Image stamp(40,35);
+    std::fill(stamp.pixels.begin(),stamp.pixels.end(),0xffffffff);
+    e.addText(std::move(stamp));
+    assert(e.prepareCopy() && e.report.tiles && e.flat.row(90)[72]==pattern(3,3));
+    e.key('z');e.key('z');assert(e.flat.row(90)[72]==colors[0]);
+    e.key('z');assert(e.marks.empty());
+    std::cout<<"Arrow, transparent text, clipping, undo and redaction priority OK\n";
 }
 
 static void testPrivacy(){
@@ -163,7 +276,7 @@ static void testShortcuts(){
 
 int main(){
     testShortcuts();
-    testMask();testEditor();testPrivacy();testIndependence();
+    testMask();testEditor();testAnnotations();testBrush();testBrushGeometry();testPrivacy();testIndependence();
     Image src(3840,2160),out;
     src.opaque();
     std::vector<Mark> marks={{Mosaic,{0,0},{3840,2160}}};

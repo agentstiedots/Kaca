@@ -36,11 +36,26 @@ static void driveView(const Image &scene){
     [view.testBoard setString:@"unchanged" forType:NSPasteboardTypeString];
     assert([view performKeyEquivalent:key(@"c",NSEventModifierFlagCommand)]);
     assert(!copied && [[view.testBoard stringForType:NSPasteboardTypeString] isEqualToString:@"unchanged"]);
+    [view keyDown:key(@"t",0)];
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown,118,119)];
+    NSTextField *entry=(NSTextField *)view.subviews.lastObject;
+    assert(entry && entry.currentEditor);
+    NSTextView *field=(NSTextView *)entry.currentEditor;
+    [field insertText:@"注释 Kaca" replacementRange:NSMakeRange(NSNotFound,0)];
+    [field doCommandBySelector:@selector(insertNewline:)];
+    assert(!view.subviews.count && !copied);
+    [view keyDown:key(@"t",0)];
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown,118,180)];
+    [(NSTextView *)[(NSTextField *)view.subviews.lastObject currentEditor] doCommandBySelector:@selector(cancelOperation:)];
+    assert(!view.subviews.count);
+    [view keyDown:key(@"w",0)];
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown,407,195)];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp,380,195)];
     [view keyDown:key(@"m",0)];
-    [view mouseDown:mouse(NSEventTypeLeftMouseDown,483,269)];
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown,468,257)];
     [view display];
-    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged,334,245)];
-    [view mouseUp:mouse(NSEventTypeLeftMouseUp,334,245)];
+    [view mouseDragged:mouse(NSEventTypeLeftMouseDragged,400,254)];
+    [view mouseUp:mouse(NSEventTypeLeftMouseUp,352,257)];
     assert([view performKeyEquivalent:key(@"c",NSEventModifierFlagCommand)]);
     assert(!copied && [[view.testBoard stringForType:NSPasteboardTypeString] isEqualToString:@"unchanged"]);
     [view keyDown:key(@"\r",0)];
@@ -48,8 +63,14 @@ static void driveView(const Image &scene){
     auto rep=[NSBitmapImageRep imageRepWithData:[view.testBoard dataForType:NSPasteboardTypePNG]];
     assert(rep.pixelsWide==1304 && rep.pixelsHigh==552);
     auto check=readImage(rep.CGImage);
+    int red=0;
+    for(int y=50;y<110;++y) for(int x=88;x<300;++x) red+=check.row(y)[x]==colors[0];
+    assert(red>50 && check.row(202)[625]==colors[0]);
     assert(check.row(0)[0]==scene.row(188)[148]);
-    assert(verify(check,{{Mosaic,{508,290},{831,363}}}).valid);
+    for(int x=556;x<=788;++x) for(int y=302;y<=350;++y){
+        auto pixel=check.row(y)[x];
+        assert(pixel==solidInk || pixel==pattern(x/tile,y/tile));
+    }
     [view.testBoard releaseGlobally];
     std::cout<<"NSWindow, 2x selection, reverse drag, Cmd+C and private clipboard OK\n";
 }
@@ -73,6 +94,10 @@ int main(){
     @autoreleasepool {
         [NSApplication sharedApplication];
         assert(macKey(Shortcut{}.key)==kVK_ANSI_X);
+        auto event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagOption|NSEventModifierFlagCommand timestamp:0 windowNumber:0
+            context:nil characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:kVK_ANSI_K];
+        assert(recordedKey(event).key==10 && recordedKey(event).modifiers==12);
         for(int i=0;i<Shortcut::count;++i)
             for(int j=0;j<i;++j) assert(macKey(i)!=macKey(j));
         auto scene=paint(1600,980,^(MacCanvas &c){
@@ -105,7 +130,11 @@ int main(){
         e.down({148,188});e.up({1452,740});
         e.key('r');e.down({298,222});e.up({854,324});
         e.key('l');e.down({766,398});e.up({910,398});
-        e.key('m');e.down({678,490});e.up({966,539});
+        e.key('w');e.down({1030,251});e.up({877,280});
+        e.key('t');assert(e.down({1045,216})==Text);
+        e.addText(textBitmap(@"时间有变",e));
+        e.key('m');e.down({700,516});e.motion({820,508});e.up({944,514});
+        e.motion({1038,508});
         Editor *editor=&e;
         auto ui=paint(1600,980,^(MacCanvas &c){draw(c,*editor);});
         [encodePNG(ui) writeToFile:@"build/preview.png" atomically:YES];

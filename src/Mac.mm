@@ -81,6 +81,27 @@ struct MacCanvas: Canvas {
         CGContextAddLineToPoint(ctx,b.x,b.y);
         CGContextStrokePath(ctx);
     }
+    void ring(snap::Point center,int radius,double width,Color col) override {
+        [colorOf(col) setStroke];
+        CGContextSetLineWidth(ctx,width);
+        CGContextStrokeEllipseInRect(ctx,CGRectMake(center.x-radius,center.y-radius,2*radius,2*radius));
+    }
+    bool symbol(Tool tool,snap::Rect b,double scale,Color color) override {
+        static NSString *const icons[]={@"arrow.up.and.down.and.arrow.left.and.right",@"rectangle",
+            @"line.diagonal",@"arrow.up.right",@"textformat",nil,nil,@"square.fill",
+            @"checkmark.shield",@"arrow.uturn.backward",@"xmark",@"checkmark"};
+        if(!icons[tool]) return false;
+        NSImage *icon=[NSImage imageWithSystemSymbolName:icons[tool] accessibilityDescription:nil];
+        if(!icon) return false;
+        auto style=[NSImageSymbolConfiguration configurationWithPointSize:16*scale
+            weight:tool==Copy?NSFontWeightBold:NSFontWeightMedium];
+        auto tint=[NSImageSymbolConfiguration configurationWithPaletteColors:@[colorOf(color)]];
+        icon=[icon imageWithSymbolConfiguration:[style configurationByApplyingConfiguration:tint]];
+        NSSize size=icon.size;
+        [icon drawInRect:NSMakeRect(round(b.x+(b.w-size.width)/2),round(b.y+(b.h-size.height)/2),size.width,size.height)
+                fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        return true;
+    }
     void label(snap::Rect b,const std::string &str,double size,Color col) override {
         NSString *string=[NSString stringWithUTF8String:str.c_str()];
         NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:size weight:NSFontWeightMedium],
@@ -91,13 +112,37 @@ struct MacCanvas: Canvas {
     }
 };
 
+static Image textBitmap(NSString *string,const Editor &editor){
+    if(![string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return {};
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:editor.px(19) weight:NSFontWeightSemibold],
+                          NSForegroundColorAttributeName:colorOf(colors[editor.color])};
+    NSSize size=[string sizeWithAttributes:attrs];
+    int pad=editor.px(2);
+    Image image(std::min(editor.crop.w,int(ceil(size.width))+2*pad),
+                std::min(editor.crop.h,int(ceil(size.height))+2*pad));
+    auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto ctx=CGBitmapContextCreate(image.pixels.data(),image.w,image.h,8,image.w*4,space,
+        kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    if(!ctx) return {};
+    CGContextTranslateCTM(ctx,0,image.h);
+    CGContextScaleCTM(ctx,1,-1);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+    [string drawAtPoint:NSMakePoint(pad,pad) withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(ctx);
+    return image;
+}
+
 @interface CaptureWindow : NSWindow
 @end
 @implementation CaptureWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
-@interface CaptureView : NSView {
+@interface CaptureView : NSView <NSTextFieldDelegate> {
+    NSTextField *input;
     std::unique_ptr<Editor> editor;
 }
 @property(copy) void (^finish)(BOOL copied);
@@ -133,11 +178,58 @@ struct MacCanvas: Canvas {
                                         int(std::round(p.y*editor->screen.h/self.bounds.size.height))});
 }
 - (NSPasteboard *)outputPasteboard { return NSPasteboard.generalPasteboard; }
+- (void)positionInput {
+    CGFloat units=self.bounds.size.width/editor->screen.w;
+    CGFloat width=[input.stringValue sizeWithAttributes:@{NSFontAttributeName:input.font}].width;
+    int w=std::min(editor->crop.w,std::max(editor->px(142),int(ceil((width+24)/units))));
+    int h=editor->px(32);
+    auto p=editor->textOrigin(w,h);
+    input.frame=NSMakeRect((editor->crop.x+p.x)*units,(editor->crop.y+p.y)*units,
+                           std::max(42.,w*units),h*units);
+}
+- (void)beginText {
+    input=[NSTextField new];
+    input.delegate=self;
+    input.usesSingleLineMode=YES;
+    input.placeholderString=@"输入文字";
+    input.font=[NSFont systemFontOfSize:editor->px(19)*self.bounds.size.width/editor->screen.w weight:NSFontWeightSemibold];
+    input.textColor=colorOf(colors[editor->color]);
+    input.backgroundColor=editor->color==4?NSColor.darkGrayColor:NSColor.whiteColor;
+    input.bezelStyle=NSTextFieldRoundedBezel;
+    input.focusRingType=NSFocusRingTypeExterior;
+    [self positionInput];
+    [self addSubview:input];
+    [self.window makeFirstResponder:input];
+    NSTextView *field=(NSTextView *)input.currentEditor;
+    field.automaticTextReplacementEnabled=NO;
+    field.automaticSpellingCorrectionEnabled=NO;
+    field.continuousSpellCheckingEnabled=NO;
+}
+- (void)controlTextDidChange:(NSNotification *)notification { [self positionInput]; }
+- (void)endText:(BOOL)commit {
+    if(!input) return;
+    NSString *value=input.currentEditor.string?:input.stringValue;
+    input.delegate=nil;
+    [input abortEditing];
+    [input removeFromSuperview];
+    input=nil;
+    [self.window makeFirstResponder:self];
+    if(commit) editor->addText(textBitmap(value,*editor));
+    self.needsDisplay=YES;
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+    if(command==@selector(insertNewline:) || command==@selector(cancelOperation:)){
+        [self endText:command==@selector(insertNewline:)];
+        return YES;
+    }
+    return NO;
+}
 - (void)applyAction:(Tool)t {
+    if(t==Text){ [self beginText]; return; }
     if(t==Cancel){ self.finish(NO); return; }
     if(t==Copy && editor->prepareCopy()){
         NSData *data=encodePNG(editor->flat);
-        bool masked=editor->report.tiles || editor->report.solids;
+        bool masked=editor->report.masked();
         if(data && (!masked || matchesPNG(data,editor->flat))){
             NSPasteboard *pb=[self outputPasteboard];
             [pb clearContents];
@@ -150,18 +242,39 @@ struct MacCanvas: Canvas {
 - (void)mouseMoved:(NSEvent *)ev {
     auto p=[self location:ev];
     auto old=editor->hit(editor->pointer);
+    bool wasBrush=editor->brushCursor();
     editor->motion(p);
-    if(editor->hit(p)!=old) self.needsDisplay=YES;
-    if(editor->clickable(p)) [NSCursor.pointingHandCursor set];
+    if(wasBrush || editor->brushCursor() || editor->hit(p)!=old) self.needsDisplay=YES;
+    if(editor->tool==Text && editor->crop.has(p) && !editor->clickable(p)) [NSCursor.IBeamCursor set];
+    else if(editor->clickable(p)) [NSCursor.pointingHandCursor set];
     else if(editor->corner(p)>=0) [NSCursor.crosshairCursor set];
     else if(editor->crop.has(p) && editor->tool==Move) [NSCursor.openHandCursor set];
     else [NSCursor.crosshairCursor set];
 }
-- (void)mouseDown:(NSEvent *)ev { [self applyAction:editor->down([self location:ev],ev.clickCount==2)]; }
+- (void)mouseDown:(NSEvent *)ev {
+    auto p=[self location:ev];
+    if(input){
+        [self endText:YES];
+        if(!editor->toolbar().has(p)) return;
+    }
+    [self applyAction:editor->down(p,ev.clickCount==2)];
+}
 - (void)mouseDragged:(NSEvent *)ev { editor->motion([self location:ev]); self.needsDisplay=YES; }
 - (void)mouseUp:(NSEvent *)ev { editor->up([self location:ev]); self.needsDisplay=YES; }
-- (void)rightMouseDown:(NSEvent *)ev { [self applyAction:Cancel]; }
+- (void)rightMouseDown:(NSEvent *)ev { if(input) [self endText:NO]; else [self applyAction:Cancel]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)ev {
+    if(input){
+        if(ev.modifierFlags & NSEventModifierFlagCommand){
+            NSText *field=input.currentEditor;
+            NSString *key=ev.charactersIgnoringModifiers.lowercaseString;
+            if([key isEqual:@"a"]){ [field selectAll:nil]; return YES; }
+            if([key isEqual:@"c"]){ [field copy:nil]; return YES; }
+            if([key isEqual:@"x"]){ [field cut:nil]; return YES; }
+            if([key isEqual:@"v"]){ [field paste:nil]; return YES; }
+            if([key isEqual:@"z"]){ [field.undoManager undo]; return YES; }
+        }
+        return [super performKeyEquivalent:ev];
+    }
     if((ev.modifierFlags & NSEventModifierFlagCommand) &&
        [@[@"c",@"z",@"a"] containsObject:ev.charactersIgnoringModifiers.lowercaseString]){
         [self keyDown:ev];
@@ -230,18 +343,16 @@ static BOOL permissionDenied(NSError *error) {
     if(stored) shortcut.current=Shortcut::decode(stored.intValue,15);
     shortcut.bind(shortcut.current);
     self.menu=[[NSMenu alloc] init];
-    [self.menu addItemWithTitle:@"Kaca   ·   不可逆像素擦除" action:nil keyEquivalent:@""];
     captureItem=[self.menu addItemWithTitle:@"开始截图" action:@selector(start) keyEquivalent:@""];
     captureItem.target=self;
-    [self.menu addItemWithTitle:@"设置截图快捷键…" action:@selector(changeShortcut:) keyEquivalent:@""].target=self;
+    captureItem.image=[NSImage imageWithSystemSymbolName:@"viewfinder" accessibilityDescription:nil];
+    NSMenuItem *settings=[self.menu addItemWithTitle:@"设置截图快捷键…" action:@selector(changeShortcut:) keyEquivalent:@""];
+    settings.target=self;
+    settings.image=[NSImage imageWithSystemSymbolName:@"keyboard" accessibilityDescription:nil];
     [self refreshShortcut];
     [self.menu addItem:NSMenuItem.separatorItem];
-    [self.menu addItemWithTitle:@"拖选区域，回车复制，⌘ V 粘贴" action:nil keyEquivalent:@""];
-    [self.menu addItemWithTitle:@"R 矩形    L 直线    M 马赛克    S 实色" action:nil keyEquivalent:@""];
-    [self.menu addItemWithTitle:@"选区后按 P 设置遮挡范围和复制保护" action:nil keyEquivalent:@""];
-    [self.menu addItemWithTitle:@"左键截图，右键菜单" action:nil keyEquivalent:@""];
-    [self.menu addItem:NSMenuItem.separatorItem];
-    [self.menu addItemWithTitle:@"退出 Kaca" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenuItem *quit=[self.menu addItemWithTitle:@"退出 Kaca" action:@selector(terminate:) keyEquivalent:@"q"];
+    quit.image=[NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:nil];
     dispatch_async(dispatch_get_main_queue(),^{ [self showMenu]; });
 }
 - (void)refreshShortcut {
